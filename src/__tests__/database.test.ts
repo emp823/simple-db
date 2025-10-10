@@ -474,6 +474,53 @@ describe('SimpleDB', () => {
     });
   });
 
+  describe('Primary Key Enforcement', () => {
+    beforeEach(() => {
+      db.createTable('users');
+    });
+
+    it('should prevent inserting duplicate id values', () => {
+      db.insert('users', { id: 1, name: 'Alice' });
+      expect(() => db.insert('users', { id: 1, name: 'Bob' })).toThrow(
+        'Primary key violation: Row with id=1 already exists in table users'
+      );
+    });
+
+    it('should allow inserting different id values', () => {
+      db.insert('users', { id: 1, name: 'Alice' });
+      db.insert('users', { id: 2, name: 'Bob' });
+      expect(db.selectAll('users')).toHaveLength(2);
+    });
+
+    it('should prevent updating to duplicate id value', () => {
+      db.insert('users', { id: 1, name: 'Alice' });
+      db.insert('users', { id: 2, name: 'Bob' });
+      expect(() =>
+        db.update('users', (row) => row.id === 2, { id: 1 })
+      ).toThrow(
+        'Primary key violation: Row with id=1 already exists in table users'
+      );
+    });
+
+    it('should allow updating id to same value (no-op)', () => {
+      db.insert('users', { id: 1, name: 'Alice' });
+      expect(() =>
+        db.update('users', (row) => row.id === 1, {
+          id: 1,
+          name: 'Alice Updated',
+        })
+      ).not.toThrow();
+      expect(db.selectAll('users')[0].name).toBe('Alice Updated');
+    });
+
+    it('should allow tables without id column to work as before', () => {
+      db.createTable('logs');
+      db.insert('logs', { message: 'Log 1', timestamp: Date.now() });
+      db.insert('logs', { message: 'Log 2', timestamp: Date.now() });
+      expect(db.selectAll('logs')).toHaveLength(2);
+    });
+  });
+
   describe('Schema Validation', () => {
     describe('defineSchema and getSchema', () => {
       it('should define and retrieve schema', () => {

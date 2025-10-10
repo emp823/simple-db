@@ -151,6 +151,16 @@ export class SimpleDB {
     // Validate row against schema
     const validatedRow = this.validateRow(tableName, row, false);
 
+    // Enforce primary key uniqueness on 'id' column
+    if ('id' in validatedRow) {
+      const existingRow = table.find((r) => r.id === validatedRow.id);
+      if (existingRow) {
+        throw new Error(
+          `Primary key violation: Row with id=${validatedRow.id} already exists in table ${tableName}`
+        );
+      }
+    }
+
     const rowIndex = table.length;
     table.push({ ...validatedRow }); // Create a copy to avoid mutation
 
@@ -222,6 +232,18 @@ export class SimpleDB {
 
     // Validate updates against schema (partial update)
     const validatedUpdates = this.validateRow(tableName, updates, true);
+
+    // Check for primary key violations if updating 'id'
+    if ('id' in validatedUpdates) {
+      const conflictingRow = table.find(
+        (r) => r.id === validatedUpdates.id && !condition(r)
+      );
+      if (conflictingRow) {
+        throw new Error(
+          `Primary key violation: Row with id=${validatedUpdates.id} already exists in table ${tableName}`
+        );
+      }
+    }
 
     const tableIndexes = this.indexes.get(tableName)!;
     const indexedColumns = Array.from(tableIndexes.keys());

@@ -5,6 +5,7 @@ A lightweight, in-memory database implementation written in TypeScript. Perfect 
 ## Features
 
 - **In-Memory Storage**: Fast data operations with Map-based storage
+- **Primary Key Enforcement**: Automatic uniqueness constraint on `id` column
 - **Schema Validation**: Define column types and validate data on insert/update
 - **Indexing Support**: Create indexes on columns for O(1) lookup performance
 - **Type-Safe**: Full TypeScript support with strict typing
@@ -101,6 +102,47 @@ Drops a table and all its associated indexes.
 
 ```typescript
 db.dropTable('products');
+```
+
+## Primary Keys
+
+Simple DB automatically enforces uniqueness on the `id` column when present. This prevents duplicate primary keys without any configuration needed.
+
+### How It Works
+
+Any row with an `id` field will have that value checked for uniqueness:
+
+```typescript
+db.createTable('users');
+
+// First insert succeeds
+db.insert('users', { id: 1, name: 'Alice' });
+
+// Duplicate id throws an error
+db.insert('users', { id: 1, name: 'Bob' });
+// Error: Primary key violation: Row with id=1 already exists in table users
+```
+
+### Primary Key Features
+
+- **Automatic**: No configuration required - just use an `id` column
+- **Type Agnostic**: Works with any data type (number, string, etc.)
+- **Update Protection**: Prevents updates that would create duplicates
+- **Optional**: Tables without an `id` column work without constraints
+
+```typescript
+// Different id values work fine
+db.insert('users', { id: 1, name: 'Alice' });
+db.insert('users', { id: 2, name: 'Bob' }); // ✓ Success
+
+// Can't update to duplicate id
+db.update('users', (row) => row.id === 2, { id: 1 });
+// Error: Primary key violation
+
+// Tables without id column are unconstrained
+db.createTable('logs');
+db.insert('logs', { message: 'Event 1' });
+db.insert('logs', { message: 'Event 2' }); // ✓ No id required
 ```
 
 ## Schema Validation
