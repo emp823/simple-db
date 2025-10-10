@@ -1,1 +1,7 @@
-export { SimpleDB, Row } from './database';
+export {
+  SimpleDB,
+  Row,
+  ColumnType,
+  ColumnDefinition,
+  Schema,
+} from './database';

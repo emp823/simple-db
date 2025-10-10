@@ -5,6 +5,8 @@ A lightweight, in-memory database implementation written in TypeScript. Perfect 
 ## Features
 
 - **In-Memory Storage**: Fast data operations with Map-based storage
+- **Schema Validation**: Define column types and validate data on insert/update
+- **Indexing Support**: Create indexes on columns for O(1) lookup performance
 - **Type-Safe**: Full TypeScript support with strict typing
 - **Simple API**: Easy-to-use CRUD operations
 - **Zero Dependencies**: No external runtime dependencies
@@ -93,6 +95,213 @@ Deletes rows that match the condition and returns the number of deleted rows.
 const deletedCount = db.delete('products', (row) => row.price < 100);
 ```
 
+### `dropTable(tableName: string): void`
+
+Drops a table and all its associated indexes.
+
+```typescript
+db.dropTable('products');
+```
+
+## Schema Validation
+
+Simple DB supports optional schema validation to ensure data integrity. Define column types, required fields, nullable columns, and default values.
+
+### Defining a Schema
+
+Create a table with a schema to enable validation:
+
+```typescript
+import { SimpleDB, ColumnType } from 'simple-db';
+
+const db = new SimpleDB();
+
+// Create table with schema
+db.createTable('users', {
+  id: { type: ColumnType.NUMBER, required: true },
+  name: { type: ColumnType.STRING, required: true },
+  email: { type: ColumnType.STRING, required: false, nullable: true },
+  age: { type: ColumnType.NUMBER },
+  active: { type: ColumnType.BOOLEAN, required: false, defaultValue: true },
+  createdAt: { type: ColumnType.DATE },
+});
+
+// Or define schema for existing table
+db.createTable('products');
+db.defineSchema('products', {
+  id: { type: ColumnType.NUMBER },
+  name: { type: ColumnType.STRING },
+  price: { type: ColumnType.NUMBER },
+});
+```
+
+### Supported Column Types
+
+- `ColumnType.STRING` - String values
+- `ColumnType.NUMBER` - Numeric values (integers and floats)
+- `ColumnType.BOOLEAN` - Boolean values (true/false)
+- `ColumnType.DATE` - Date objects
+- `ColumnType.NULL` - Null values
+
+### Column Options
+
+Each column definition supports the following options:
+
+- `type`: Required. The data type for the column
+- `required`: Optional. Whether the column must be present (default: `true`)
+- `nullable`: Optional. Whether the column can be null (default: `false`)
+- `defaultValue`: Optional. Default value when the column is not provided
+
+### Validation Examples
+
+```typescript
+// Valid insert - all required fields present
+db.insert('users', {
+  id: 1,
+  name: 'Alice',
+  age: 30,
+  createdAt: new Date(),
+});
+// ✓ Success - 'email' is optional, 'active' gets default value true
+
+// Invalid insert - missing required field
+db.insert('users', {
+  id: 2,
+  age: 25,
+  createdAt: new Date(),
+});
+// ✗ Error: Column 'name' is required
+
+// Invalid insert - wrong type
+db.insert('users', {
+  id: 3,
+  name: 'Bob',
+  age: '25', // Should be number
+  createdAt: new Date(),
+});
+// ✗ Error: Column 'age' expected type number, got string
+
+// Valid insert - null value for nullable field
+db.insert('users', {
+  id: 4,
+  name: 'Charlie',
+  email: null, // email is nullable
+  age: 35,
+  createdAt: new Date(),
+});
+// ✓ Success
+
+// Valid update - partial data
+db.update('users', (row) => row.id === 1, { age: 31 });
+// ✓ Success - only validates the fields being updated
+
+// Invalid update - wrong type
+db.update('users', (row) => row.id === 1, { age: '31' });
+// ✗ Error: Column 'age' expected type number, got string
+```
+
+### Schema Management
+
+```typescript
+// Get schema for a table
+const schema = db.getSchema('users');
+
+// Define or update schema for existing table
+db.defineSchema('users', {
+  id: { type: ColumnType.NUMBER },
+  name: { type: ColumnType.STRING },
+  newField: { type: ColumnType.STRING, required: false },
+});
+```
+
+### Tables Without Schemas
+
+Tables created without a schema will accept any data structure, maintaining backward compatibility:
+
+```typescript
+db.createTable('flexible'); // No schema
+
+// All of these are valid
+db.insert('flexible', { foo: 'bar', baz: 123 });
+db.insert('flexible', { completely: 'different', structure: true });
+```
+
+## Indexing
+
+Indexes dramatically improve query performance by enabling O(1) lookups instead of O(n) table scans. Indexes are automatically maintained when data is inserted, updated, or deleted.
+
+### `createIndex(tableName: string, columnName: string): void`
+
+Creates an index on a specific column for fast lookups.
+
+```typescript
+db.createIndex('products', 'category');
+```
+
+### `selectByIndex(tableName: string, columnName: string, value: any): Row[]`
+
+Performs an O(1) lookup using an index to find all rows where the column equals the specified value.
+
+```typescript
+// Fast O(1) lookup instead of O(n) table scan
+const electronics = db.selectByIndex('products', 'category', 'Electronics');
+```
+
+### `dropIndex(tableName: string, columnName: string): void`
+
+Removes an index when it's no longer needed.
+
+```typescript
+db.dropIndex('products', 'category');
+```
+
+### How Indexing Works
+
+- **Index Structure**: Indexes use nested hash maps (`Map<value, Set<rowIndex>>`) for constant-time lookups
+- **Automatic Maintenance**: Indexes are automatically updated on insert, update, and delete operations
+- **Multiple Indexes**: Tables can have indexes on multiple columns simultaneously
+- **Smart Updates**: When updating rows, indexes are only rebuilt if an indexed column is modified
+- **Multiple Values**: Supports one-to-many relationships (multiple rows with the same indexed value)
+
+### When to Use Indexes
+
+**Use indexes when:**
+- Frequently querying by a specific column (e.g., category, user_id, status)
+- Data is mostly read with occasional writes
+- Query performance is critical
+
+**Avoid indexes when:**
+- The table has very few rows (linear scan is already fast)
+- Data changes very frequently (index maintenance overhead)
+- The column has mostly unique values and you need range queries
+
+### Indexing Example
+
+```typescript
+// Create table and add data
+db.createTable('products');
+db.insert('products', { id: 1, name: 'Laptop', category: 'Electronics', price: 1000 });
+db.insert('products', { id: 2, name: 'Phone', category: 'Electronics', price: 500 });
+db.insert('products', { id: 3, name: 'Desk', category: 'Furniture', price: 300 });
+
+// Create index for fast category lookups
+db.createIndex('products', 'category');
+
+// O(1) lookup - much faster than filtering all rows
+const electronics = db.selectByIndex('products', 'category', 'Electronics');
+// Returns: [{ id: 1, name: 'Laptop', ... }, { id: 2, name: 'Phone', ... }]
+
+// Index is automatically maintained on updates
+db.update('products', (row) => row.name === 'Phone', { category: 'Mobile' });
+
+// Index reflects the update
+const electronicsAfterUpdate = db.selectByIndex('products', 'category', 'Electronics');
+// Returns: [{ id: 1, name: 'Laptop', ... }] - Phone is no longer in Electronics
+
+const mobile = db.selectByIndex('products', 'category', 'Mobile');
+// Returns: [{ id: 2, name: 'Phone', category: 'Mobile', ... }]
+```
+
 ## Development
 
 ### Prerequisites
@@ -160,6 +369,6 @@ MIT License - see the [LICENSE](LICENSE) file for details.
 - **In-Memory Only**: Data is not persisted between application restarts
 - **Single Process**: Not suitable for distributed or multi-process applications
 - **No Transactions**: Operations are not atomic across multiple tables
-- **No Indexing**: All queries perform linear scans
+- **No Range Queries on Indexes**: Indexes only support exact-match lookups (equality), not range queries (>, <, BETWEEN)
 
-For production applications requiring persistence, transactions, or high performance, consider using a proper database system like PostgreSQL, MySQL, or SQLite.
+For production applications requiring persistence, transactions, or advanced query capabilities, consider using a proper database system like PostgreSQL, MySQL, or SQLite.
