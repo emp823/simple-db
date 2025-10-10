@@ -1,5 +1,8 @@
 // Simple In-Memory Database Implementation
 
+import * as fs from 'fs/promises';
+import * as path from 'path';
+
 export type Row = Record<string, any>;
 
 // Schema validation types
@@ -26,6 +29,9 @@ export class SimpleDB {
   private indexes: Map<string, Map<string, Map<any, Set<number>>>> = new Map();
   // Schema storage: tableName -> Schema
   private schemas: Map<string, Schema> = new Map();
+  // Auto-save state
+  private autoSaveInterval?: NodeJS.Timeout | undefined;
+  private autoSaveFilepath?: string | undefined;
 
   // Create a new table
   createTable(tableName: string, schema?: Schema): void {
@@ -345,5 +351,201 @@ export class SimpleDB {
     }
     this.data.delete(tableName);
     this.indexes.delete(tableName);
+    this.schemas.delete(tableName);
+  }
+
+  // ===== PERSISTENCE METHODS =====
+
+  /**
+   * Save the entire database state to a file
+   * @param filepath Path to save the database file
+   */
+  async save(filepath: string): Promise<void> {
+    // Prepare serializable data structure
+    const serializedData = {
+      version: '1.0',
+      tables: Array.from(this.data.entries()).map(([tableName, rows]) => ({
+        name: tableName,
+        rows: rows.map((row) => this.serializeRow(row)),
+      })),
+      schemas: Array.from(this.schemas.entries()).map(([tableName, schema]) => ({
+        name: tableName,
+        schema: this.serializeSchema(schema),
+      })),
+      indexes: Array.from(this.indexes.entries()).map(([tableName, tableIndexes]) => ({
+        name: tableName,
+        columns: Array.from(tableIndexes.keys()),
+      })),
+    };
+
+    // Write to temporary file first for atomic operation
+    const dir = path.dirname(filepath);
+    const tempFilepath = path.join(dir, `.${path.basename(filepath)}.tmp`);
+
+    try {
+      // Ensure directory exists
+      await fs.mkdir(dir, { recursive: true });
+
+      // Write to temp file
+      await fs.writeFile(tempFilepath, JSON.stringify(serializedData, null, 2), 'utf-8');
+
+      // Atomic rename
+      await fs.rename(tempFilepath, filepath);
+    } catch (error) {
+      // Clean up temp file if it exists
+      try {
+        await fs.unlink(tempFilepath);
+      } catch {
+        // Ignore cleanup errors
+      }
+      throw new Error(`Failed to save database: ${(error as Error).message}`);
+    }
+  }
+
+  /**
+   * Load database state from a file
+   * @param filepath Path to the database file
+   */
+  async load(filepath: string): Promise<void> {
+    try {
+      const content = await fs.readFile(filepath, 'utf-8');
+      const data = JSON.parse(content);
+
+      // Validate version
+      if (!data.version || data.version !== '1.0') {
+        throw new Error('Unsupported database file version');
+      }
+
+      // Clear current state
+      this.data.clear();
+      this.indexes.clear();
+      this.schemas.clear();
+
+      // Restore schemas first
+      if (data.schemas) {
+        for (const { name, schema } of data.schemas) {
+          this.schemas.set(name, this.deserializeSchema(schema));
+        }
+      }
+
+      // Restore tables
+      if (data.tables) {
+        for (const { name, rows } of data.tables) {
+          this.data.set(name, rows.map((row: any) => this.deserializeRow(row)));
+          this.indexes.set(name, new Map());
+        }
+      }
+
+      // Rebuild indexes
+      if (data.indexes) {
+        for (const { name, columns } of data.indexes) {
+          for (const columnName of columns) {
+            this.createIndex(name, columnName);
+          }
+        }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new Error(`Database file not found: ${filepath}`);
+      }
+      throw new Error(`Failed to load database: ${(error as Error).message}`);
+    }
+  }
+
+  /**
+   * Enable auto-save functionality
+   * @param filepath Path where the database will be automatically saved
+   * @param intervalMs Interval in milliseconds between saves (default: 5000ms)
+   */
+  enableAutoSave(filepath: string, intervalMs: number = 5000): void {
+    // Disable any existing auto-save
+    this.disableAutoSave();
+
+    this.autoSaveFilepath = filepath;
+    this.autoSaveInterval = setInterval(async () => {
+      try {
+        await this.save(this.autoSaveFilepath!);
+      } catch (error) {
+        console.error('Auto-save failed:', (error as Error).message);
+      }
+    }, intervalMs);
+  }
+
+  /**
+   * Disable auto-save functionality
+   */
+  disableAutoSave(): void {
+    if (this.autoSaveInterval) {
+      clearInterval(this.autoSaveInterval);
+      this.autoSaveInterval = undefined;
+      this.autoSaveFilepath = undefined;
+    }
+  }
+
+  // Helper methods for serialization
+
+  private serializeRow(row: Row): any {
+    const serialized: any = {};
+    for (const [key, value] of Object.entries(row)) {
+      if (value instanceof Date) {
+        serialized[key] = { __type: 'Date', value: value.toISOString() };
+      } else {
+        serialized[key] = value;
+      }
+    }
+    return serialized;
+  }
+
+  private deserializeRow(row: any): Row {
+    const deserialized: Row = {};
+    for (const [key, value] of Object.entries(row)) {
+      if (
+        value &&
+        typeof value === 'object' &&
+        '__type' in value &&
+        (value as any).__type === 'Date'
+      ) {
+        deserialized[key] = new Date((value as any).value);
+      } else {
+        deserialized[key] = value;
+      }
+    }
+    return deserialized;
+  }
+
+  private serializeSchema(schema: Schema): any {
+    const serialized: any = {};
+    for (const [columnName, columnDef] of Object.entries(schema)) {
+      serialized[columnName] = {
+        type: columnDef.type,
+        required: columnDef.required,
+        nullable: columnDef.nullable,
+        defaultValue:
+          columnDef.defaultValue instanceof Date
+            ? { __type: 'Date', value: columnDef.defaultValue.toISOString() }
+            : columnDef.defaultValue,
+      };
+    }
+    return serialized;
+  }
+
+  private deserializeSchema(schema: any): Schema {
+    const deserialized: Schema = {};
+    for (const [columnName, columnDef] of Object.entries(schema)) {
+      const def = columnDef as any;
+      deserialized[columnName] = {
+        type: def.type,
+        required: def.required,
+        nullable: def.nullable,
+        defaultValue:
+          def.defaultValue &&
+          typeof def.defaultValue === 'object' &&
+          '__type' in def.defaultValue &&
+          def.defaultValue.__type === 'Date'
+            ? new Date(def.defaultValue.value)
+            : def.defaultValue,
+      };
+    }
+    return deserialized;
   }
 }

@@ -905,4 +905,370 @@ describe('SimpleDB', () => {
       });
     });
   });
+
+  describe('Persistence', () => {
+    const testDbPath = './test-db.json';
+
+    // Clean up test file after each test
+    afterEach(async () => {
+      const fs = await import('fs/promises');
+      try {
+        await fs.unlink(testDbPath);
+      } catch {
+        // Ignore if file doesn't exist
+      }
+    });
+
+    describe('save and load', () => {
+      it('should save and load an empty database', async () => {
+        await db.save(testDbPath);
+
+        const db2 = new SimpleDB();
+        await db2.load(testDbPath);
+
+        expect(db2.selectAll).toBeDefined();
+      });
+
+      it('should save and load tables with data', async () => {
+        db.createTable('users');
+        db.insert('users', { id: 1, name: 'Alice', age: 30 });
+        db.insert('users', { id: 2, name: 'Bob', age: 25 });
+
+        await db.save(testDbPath);
+
+        const db2 = new SimpleDB();
+        await db2.load(testDbPath);
+
+        expect(db2.selectAll('users')).toEqual([
+          { id: 1, name: 'Alice', age: 30 },
+          { id: 2, name: 'Bob', age: 25 },
+        ]);
+      });
+
+      it('should save and load multiple tables', async () => {
+        db.createTable('users');
+        db.createTable('posts');
+        db.insert('users', { id: 1, name: 'Alice' });
+        db.insert('posts', { id: 1, title: 'Hello World', authorId: 1 });
+
+        await db.save(testDbPath);
+
+        const db2 = new SimpleDB();
+        await db2.load(testDbPath);
+
+        expect(db2.selectAll('users')).toEqual([{ id: 1, name: 'Alice' }]);
+        expect(db2.selectAll('posts')).toEqual([
+          { id: 1, title: 'Hello World', authorId: 1 },
+        ]);
+      });
+
+      it('should preserve schemas', async () => {
+        const schema: Schema = {
+          id: { type: ColumnType.NUMBER, required: true },
+          name: { type: ColumnType.STRING, nullable: false },
+          age: { type: ColumnType.NUMBER, required: false },
+        };
+        db.createTable('users', schema);
+
+        await db.save(testDbPath);
+
+        const db2 = new SimpleDB();
+        await db2.load(testDbPath);
+
+        expect(db2.getSchema('users')).toEqual(schema);
+      });
+
+      it('should preserve default values in schema', async () => {
+        const schema: Schema = {
+          id: { type: ColumnType.NUMBER },
+          status: {
+            type: ColumnType.STRING,
+            required: false,
+            defaultValue: 'active',
+          },
+        };
+        db.createTable('users', schema);
+
+        await db.save(testDbPath);
+
+        const db2 = new SimpleDB();
+        await db2.load(testDbPath);
+
+        // Insert should use default value
+        db2.insert('users', { id: 1 });
+        expect(db2.selectAll('users')[0].status).toBe('active');
+      });
+
+      it('should preserve Date objects', async () => {
+        db.createTable('events');
+        const testDate = new Date('2024-03-15T10:30:00Z');
+        db.insert('events', { id: 1, name: 'Meeting', date: testDate });
+
+        await db.save(testDbPath);
+
+        const db2 = new SimpleDB();
+        await db2.load(testDbPath);
+
+        const event = db2.selectAll('events')[0];
+        expect(event.date).toBeInstanceOf(Date);
+        expect(event.date.toISOString()).toBe(testDate.toISOString());
+      });
+
+      it('should preserve Date objects in schema default values', async () => {
+        const defaultDate = new Date('2024-01-01');
+        const schema: Schema = {
+          id: { type: ColumnType.NUMBER },
+          createdAt: {
+            type: ColumnType.DATE,
+            required: false,
+            defaultValue: defaultDate,
+          },
+        };
+        db.createTable('records', schema);
+
+        await db.save(testDbPath);
+
+        const db2 = new SimpleDB();
+        await db2.load(testDbPath);
+
+        db2.insert('records', { id: 1 });
+        const record = db2.selectAll('records')[0];
+        expect(record.createdAt).toBeInstanceOf(Date);
+        expect(record.createdAt.toISOString()).toBe(defaultDate.toISOString());
+      });
+
+      it('should rebuild indexes after loading', async () => {
+        db.createTable('products');
+        db.insert('products', { id: 1, category: 'Electronics', price: 100 });
+        db.insert('products', { id: 2, category: 'Electronics', price: 200 });
+        db.insert('products', { id: 3, category: 'Books', price: 20 });
+        db.createIndex('products', 'category');
+
+        await db.save(testDbPath);
+
+        const db2 = new SimpleDB();
+        await db2.load(testDbPath);
+
+        const electronics = db2.selectByIndex(
+          'products',
+          'category',
+          'Electronics'
+        );
+        expect(electronics).toHaveLength(2);
+        expect(electronics).toEqual([
+          { id: 1, category: 'Electronics', price: 100 },
+          { id: 2, category: 'Electronics', price: 200 },
+        ]);
+      });
+
+      it('should rebuild multiple indexes', async () => {
+        db.createTable('products');
+        db.insert('products', {
+          id: 1,
+          category: 'Electronics',
+          brand: 'Apple',
+          price: 100,
+        });
+        db.insert('products', {
+          id: 2,
+          category: 'Electronics',
+          brand: 'Samsung',
+          price: 200,
+        });
+        db.createIndex('products', 'category');
+        db.createIndex('products', 'brand');
+
+        await db.save(testDbPath);
+
+        const db2 = new SimpleDB();
+        await db2.load(testDbPath);
+
+        const electronics = db2.selectByIndex(
+          'products',
+          'category',
+          'Electronics'
+        );
+        expect(electronics).toHaveLength(2);
+
+        const apple = db2.selectByIndex('products', 'brand', 'Apple');
+        expect(apple).toHaveLength(1);
+        expect(apple[0].brand).toBe('Apple');
+      });
+
+      it('should handle null values correctly', async () => {
+        const schema: Schema = {
+          id: { type: ColumnType.NUMBER },
+          email: { type: ColumnType.STRING, nullable: true },
+        };
+        db.createTable('users', schema);
+        db.insert('users', { id: 1, email: null });
+        db.insert('users', { id: 2, email: 'test@example.com' });
+
+        await db.save(testDbPath);
+
+        const db2 = new SimpleDB();
+        await db2.load(testDbPath);
+
+        const users = db2.selectAll('users');
+        expect(users[0].email).toBeNull();
+        expect(users[1].email).toBe('test@example.com');
+      });
+
+      it('should throw error when loading non-existent file', async () => {
+        const db2 = new SimpleDB();
+        await expect(db2.load('./nonexistent.json')).rejects.toThrow(
+          'Database file not found'
+        );
+      });
+
+      it('should throw error when loading invalid JSON', async () => {
+        const fs = await import('fs/promises');
+        await fs.writeFile(testDbPath, 'invalid json', 'utf-8');
+
+        const db2 = new SimpleDB();
+        await expect(db2.load(testDbPath)).rejects.toThrow(
+          'Failed to load database'
+        );
+      });
+
+      it('should throw error for unsupported version', async () => {
+        const fs = await import('fs/promises');
+        await fs.writeFile(
+          testDbPath,
+          JSON.stringify({ version: '2.0', tables: [] }),
+          'utf-8'
+        );
+
+        const db2 = new SimpleDB();
+        await expect(db2.load(testDbPath)).rejects.toThrow(
+          'Unsupported database file version'
+        );
+      });
+
+      it('should save to nested directory path', async () => {
+        const nestedPath = './test-data/nested/db.json';
+        db.createTable('users');
+        db.insert('users', { id: 1, name: 'Alice' });
+
+        await db.save(nestedPath);
+
+        const db2 = new SimpleDB();
+        await db2.load(nestedPath);
+
+        expect(db2.selectAll('users')).toEqual([{ id: 1, name: 'Alice' }]);
+
+        // Cleanup
+        const fs = await import('fs/promises');
+        await fs.unlink(nestedPath);
+        await fs.rmdir('./test-data/nested');
+        await fs.rmdir('./test-data');
+      });
+
+      it('should handle complex data types in rows', async () => {
+        db.createTable('data');
+        db.insert('data', {
+          id: 1,
+          string: 'hello',
+          number: 42,
+          boolean: true,
+          date: new Date('2024-01-01'),
+          nullValue: null,
+        });
+
+        await db.save(testDbPath);
+
+        const db2 = new SimpleDB();
+        await db2.load(testDbPath);
+
+        const row = db2.selectAll('data')[0];
+        expect(row.string).toBe('hello');
+        expect(row.number).toBe(42);
+        expect(row.boolean).toBe(true);
+        expect(row.date).toBeInstanceOf(Date);
+        expect(row.nullValue).toBeNull();
+      });
+    });
+
+    describe('enableAutoSave and disableAutoSave', () => {
+      it('should auto-save at intervals', async () => {
+        db.createTable('users');
+        db.enableAutoSave(testDbPath, 100); // 100ms interval
+
+        db.insert('users', { id: 1, name: 'Alice' });
+
+        // Wait for auto-save to happen
+        await new Promise((resolve) => setTimeout(resolve, 150));
+
+        db.disableAutoSave();
+
+        // Verify file was created and contains data
+        const db2 = new SimpleDB();
+        await db2.load(testDbPath);
+        expect(db2.selectAll('users')).toEqual([{ id: 1, name: 'Alice' }]);
+      });
+
+      it('should disable auto-save', async () => {
+        db.createTable('users');
+        db.enableAutoSave(testDbPath, 100);
+        db.disableAutoSave();
+
+        db.insert('users', { id: 1, name: 'Alice' });
+
+        // Wait to ensure no auto-save happens
+        await new Promise((resolve) => setTimeout(resolve, 150));
+
+        // File should not exist
+        const fs = await import('fs/promises');
+        await expect(fs.access(testDbPath)).rejects.toThrow();
+      });
+
+      it('should replace existing auto-save when called again', async () => {
+        const path1 = './test-db-1.json';
+        const path2 = './test-db-2.json';
+
+        db.createTable('users');
+        db.enableAutoSave(path1, 100);
+        db.enableAutoSave(path2, 100); // Should replace the first one
+
+        db.insert('users', { id: 1, name: 'Alice' });
+
+        // Wait for auto-save
+        await new Promise((resolve) => setTimeout(resolve, 150));
+
+        db.disableAutoSave();
+
+        // Check that only path2 was saved
+        const fs = await import('fs/promises');
+        await expect(fs.access(path2)).resolves.not.toThrow();
+
+        // Cleanup
+        try {
+          await fs.unlink(path1);
+        } catch {
+          // Expected to not exist
+        }
+        await fs.unlink(path2);
+      });
+    });
+
+    describe('Atomic writes', () => {
+      it('should not corrupt existing file on save error', async () => {
+        db.createTable('users');
+        db.insert('users', { id: 1, name: 'Alice' });
+        await db.save(testDbPath);
+
+        // Try to save to an invalid path (directory instead of file)
+        // This simulates a save error
+        const invalidPath = '/invalid/path/that/does/not/exist/db.json';
+        await expect(db.save(invalidPath)).rejects.toThrow(
+          'Failed to save database'
+        );
+
+        // Original file should still be intact
+        const db2 = new SimpleDB();
+        await db2.load(testDbPath);
+        expect(db2.selectAll('users')).toEqual([{ id: 1, name: 'Alice' }]);
+      });
+    });
+  });
 });

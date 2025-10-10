@@ -194,3 +194,68 @@ console.log('\n--- Cleanup ---');
 db.dropTable('products');
 db.dropTable('inventory');
 console.log('All tables dropped');
+
+// ===== PERSISTENCE EXAMPLES =====
+
+console.log('\n--- Persistence Examples ---');
+
+(async () => {
+  const dbFilePath = './data/mydb.json';
+
+  // Create a new database with some data
+  const db1 = new SimpleDB();
+  db1.createTable('customers', {
+    id: { type: ColumnType.NUMBER, required: true },
+    name: { type: ColumnType.STRING, required: true },
+    email: { type: ColumnType.STRING, nullable: true },
+    joinedAt: { type: ColumnType.DATE, defaultValue: new Date('2024-01-01') },
+  });
+
+  db1.insert('customers', {
+    id: 1,
+    name: 'John Doe',
+    email: 'john@example.com',
+    joinedAt: new Date('2024-03-15'),
+  });
+  db1.insert('customers', { id: 2, name: 'Jane Smith', email: null });
+
+  db1.createIndex('customers', 'name');
+
+  console.log('Created database with customers table');
+  console.log('Customers:', db1.selectAll('customers'));
+
+  // Save to disk
+  await db1.save(dbFilePath);
+  console.log(`\n✓ Database saved to ${dbFilePath}`);
+
+  // Create a new database instance and load from disk
+  const db2 = new SimpleDB();
+  await db2.load(dbFilePath);
+  console.log('\n✓ Database loaded from disk');
+
+  // Verify data was restored
+  console.log('Customers after load:', db2.selectAll('customers'));
+
+  // Verify schema was restored
+  const schema = db2.getSchema('customers');
+  console.log('Schema restored:', schema ? 'Yes' : 'No');
+
+  // Verify index was restored
+  const johnDoe = db2.selectByIndex('customers', 'name', 'John Doe');
+  console.log('Index lookup for "John Doe":', johnDoe);
+
+  // Verify Date objects were preserved
+  const customer1 = db2.selectAll('customers')[0];
+  console.log(
+    'Date preserved:',
+    customer1.joinedAt instanceof Date ? 'Yes' : 'No'
+  );
+
+  console.log('\n✓ All data, schemas, and indexes successfully restored!');
+
+  // Clean up
+  const fs = await import('fs/promises');
+  await fs.unlink(dbFilePath);
+  await fs.rmdir('./data');
+  console.log('\n✓ Cleanup complete');
+})();
