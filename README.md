@@ -19,7 +19,26 @@ A lightweight, in-memory database implementation written in TypeScript. Perfect 
 npm install simple-db
 ```
 
-## Quick Start
+## Interactive CLI
+
+SimpleDB now includes an interactive command-line interface for exploring and testing database features:
+
+```bash
+npm run cli
+```
+
+The CLI provides a REPL-style interface with:
+- Colored output for better readability
+- All database operations (create, insert, select, update, delete)
+- Index management
+- Schema definition and validation
+- Persistence (save/load)
+- Write-Ahead Logging (WAL) and recovery
+- Pretty-printed table output
+
+See [DEMO.md](DEMO.md) for a complete walkthrough of CLI features.
+
+## Quick Start (Programmatic API)
 
 ```typescript
 import { SimpleDB } from 'simple-db';

@@ -103,7 +103,6 @@ import { SimpleDB, ColumnType } from './database';
   // Clean up: drop the table and all its indexes
   await db.dropTable('users');
   console.log('Dropped users table');
-
 })();
 
 // ===== SCHEMA VALIDATION EXAMPLES =====
