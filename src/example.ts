@@ -2,7 +2,7 @@ import { SimpleDB, ColumnType } from './database';
 
 // Example usage
 (async () => {
-  const db = new SimpleDB();
+  const db = await SimpleDB.create();
 
   // Create a users table
   await db.createTable('users');
@@ -104,9 +104,14 @@ import { SimpleDB, ColumnType } from './database';
   await db.dropTable('users');
   console.log('Dropped users table');
 
-  // ===== SCHEMA VALIDATION EXAMPLES =====
+})();
 
-  console.log('\n--- Schema Validation Examples ---');
+// ===== SCHEMA VALIDATION EXAMPLES =====
+
+console.log('\n--- Schema Validation Examples ---');
+
+(async () => {
+  const db = await SimpleDB.create();
 
   // Create table with schema
   await db.createTable('products', {
@@ -222,7 +227,7 @@ console.log('\n--- Persistence Examples ---');
   const dbFilePath = './data/mydb.json';
 
   // Create a new database with some data
-  const db1 = new SimpleDB();
+  const db1 = await SimpleDB.create();
   await db1.createTable('customers', {
     id: { type: ColumnType.NUMBER, required: true },
     name: { type: ColumnType.STRING, required: true },
@@ -247,10 +252,9 @@ console.log('\n--- Persistence Examples ---');
   await db1.save(dbFilePath);
   console.log(`\n✓ Database saved to ${dbFilePath}`);
 
-  // Create a new database instance and load from disk
-  const db2 = new SimpleDB();
-  await db2.load(dbFilePath);
-  console.log('\n✓ Database loaded from disk');
+  // Create a new database instance with auto-load from disk
+  const db2 = await SimpleDB.create({ dataFilePath: dbFilePath });
+  console.log('\n✓ Database auto-loaded from disk on startup');
 
   // Verify data was restored
   console.log('Customers after load:', db2.selectAll('customers'));
@@ -272,9 +276,25 @@ console.log('\n--- Persistence Examples ---');
 
   console.log('\n✓ All data, schemas, and indexes successfully restored!');
 
+  // Demonstrate auto-load with non-existent file (graceful handling)
+  console.log('\n--- Auto-Load with Non-Existent File ---');
+  const tempPath = './data/new-db.json';
+  const db3 = await SimpleDB.create({ dataFilePath: tempPath });
+  console.log('✓ Database created (file did not exist, starting empty)');
+
+  // Add some data and save
+  await db3.createTable('test');
+  await db3.insert('test', { id: 1, value: 'hello' });
+  await db3.save(tempPath);
+  console.log('✓ Data saved to new file');
+
+  // Now auto-load should work
+  const db4 = await SimpleDB.create({ dataFilePath: tempPath });
+  console.log('✓ Database auto-loaded from newly created file');
+  console.log('Test data:', db4.selectAll('test'));
+
   // Clean up
   const fs = await import('fs/promises');
-  await fs.unlink(dbFilePath);
   await fs.rm('./data', { recursive: true, force: true });
   console.log('\n✓ Cleanup complete');
 })();
@@ -289,7 +309,7 @@ console.log('\n--- Transaction Log Examples ---');
   const checkpointPath = './data/checkpoint.json';
 
   // Create a new database with transaction logging enabled
-  const db = new SimpleDB();
+  const db = await SimpleDB.create();
   await db.enableTransactionLog({ logPath });
 
   console.log('\n✓ Transaction log enabled');
@@ -360,7 +380,7 @@ console.log('\n--- Transaction Log Examples ---');
   const expectedOrders = db.selectAll('orders');
 
   // Create a new database instance (simulating a restart after crash)
-  const db2 = new SimpleDB();
+  const db2 = await SimpleDB.create();
   await db2.enableTransactionLog({ logPath });
 
   console.log('Database before recovery:', 'Empty');

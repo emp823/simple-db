@@ -1303,5 +1303,139 @@ describe('SimpleDB', () => {
         expect(db2.selectAll('users')).toEqual([{ id: 1, name: 'Alice' }]);
       });
     });
+
+    describe('Auto-load on startup', () => {
+      it('should create empty database when no dataFilePath provided', async () => {
+        const db = await SimpleDB.create();
+        expect(() => db.selectAll('users')).toThrow(
+          'Table users does not exist'
+        );
+      });
+
+      it('should auto-load from existing file', async () => {
+        // Create and save a database
+        const db1 = await SimpleDB.create();
+        await db1.createTable('users');
+        await db1.insert('users', { id: 1, name: 'Alice', age: 30 });
+        await db1.insert('users', { id: 2, name: 'Bob', age: 25 });
+        await db1.save(testDbPath);
+
+        // Create new instance with auto-load
+        const db2 = await SimpleDB.create({ dataFilePath: testDbPath });
+
+        // Verify data was loaded
+        expect(db2.selectAll('users')).toEqual([
+          { id: 1, name: 'Alice', age: 30 },
+          { id: 2, name: 'Bob', age: 25 },
+        ]);
+      });
+
+      it('should start empty when file does not exist', async () => {
+        const nonExistentPath = './nonexistent-db.json';
+        const db = await SimpleDB.create({ dataFilePath: nonExistentPath });
+
+        // Should be able to create tables on empty database
+        await db.createTable('users');
+        expect(db.selectAll('users')).toEqual([]);
+      });
+
+      it('should auto-load schemas and indexes', async () => {
+        // Create database with schema and index
+        const db1 = await SimpleDB.create();
+        const schema: Schema = {
+          id: { type: ColumnType.NUMBER, required: true },
+          name: { type: ColumnType.STRING, required: true },
+          email: { type: ColumnType.STRING, nullable: true },
+        };
+        await db1.createTable('users', schema);
+        await db1.insert('users', {
+          id: 1,
+          name: 'Alice',
+          email: 'alice@test.com',
+        });
+        await db1.insert('users', { id: 2, name: 'Bob', email: null });
+        await db1.createIndex('users', 'name');
+        await db1.save(testDbPath);
+
+        // Create new instance with auto-load
+        const db2 = await SimpleDB.create({ dataFilePath: testDbPath });
+
+        // Verify schema was loaded
+        expect(db2.getSchema('users')).toEqual(schema);
+
+        // Verify index works
+        const alice = db2.selectByIndex('users', 'name', 'Alice');
+        expect(alice).toEqual([
+          { id: 1, name: 'Alice', email: 'alice@test.com' },
+        ]);
+      });
+
+      it('should auto-load Date objects correctly', async () => {
+        // Create database with Date objects
+        const db1 = await SimpleDB.create();
+        await db1.createTable('events');
+        const testDate = new Date('2024-03-15T10:30:00Z');
+        await db1.insert('events', { id: 1, name: 'Meeting', date: testDate });
+        await db1.save(testDbPath);
+
+        // Create new instance with auto-load
+        const db2 = await SimpleDB.create({ dataFilePath: testDbPath });
+
+        // Verify Date object was preserved
+        const event = db2.selectAll('events')[0];
+        expect(event.date).toBeInstanceOf(Date);
+        expect(event.date.toISOString()).toBe(testDate.toISOString());
+      });
+
+      it('should auto-load multiple tables', async () => {
+        // Create database with multiple tables
+        const db1 = await SimpleDB.create();
+        await db1.createTable('users');
+        await db1.createTable('posts');
+        await db1.createTable('comments');
+        await db1.insert('users', { id: 1, name: 'Alice' });
+        await db1.insert('posts', { id: 1, title: 'Hello', authorId: 1 });
+        await db1.insert('comments', { id: 1, text: 'Nice post!', postId: 1 });
+        await db1.save(testDbPath);
+
+        // Create new instance with auto-load
+        const db2 = await SimpleDB.create({ dataFilePath: testDbPath });
+
+        // Verify all tables were loaded
+        expect(db2.selectAll('users')).toEqual([{ id: 1, name: 'Alice' }]);
+        expect(db2.selectAll('posts')).toEqual([
+          { id: 1, title: 'Hello', authorId: 1 },
+        ]);
+        expect(db2.selectAll('comments')).toEqual([
+          { id: 1, text: 'Nice post!', postId: 1 },
+        ]);
+      });
+
+      it('should throw error for invalid file content', async () => {
+        // Write invalid JSON to file
+        const fs = await import('fs/promises');
+        await fs.writeFile(testDbPath, 'invalid json', 'utf-8');
+
+        // Should throw error when trying to auto-load
+        await expect(
+          SimpleDB.create({ dataFilePath: testDbPath })
+        ).rejects.toThrow('Failed to load database');
+      });
+
+      it('should throw error for unsupported version', async () => {
+        // Write file with unsupported version
+        const fs = await import('fs/promises');
+        await fs.writeFile(
+          testDbPath,
+          JSON.stringify({ version: '99.0', tables: [] }),
+          'utf-8'
+        );
+
+        // Should throw error when trying to auto-load
+        await expect(
+          SimpleDB.create({ dataFilePath: testDbPath })
+        ).rejects.toThrow('Unsupported database file version');
+      });
+    });
   });
 });

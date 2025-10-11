@@ -28,6 +28,10 @@ export interface ColumnDefinition {
 
 export type Schema = Record<string, ColumnDefinition>;
 
+export interface SimpleDBOptions {
+  dataFilePath?: string;
+}
+
 export class SimpleDB {
   private data: Map<string, Row[]> = new Map();
   // Index structure: tableName -> columnName -> value -> Set of row indices
@@ -39,6 +43,32 @@ export class SimpleDB {
   private autoSaveFilepath?: string | undefined;
   // Transaction log
   private transactionLog?: TransactionLog | undefined;
+
+  /**
+   * Create a new SimpleDB instance with optional auto-load from disk
+   * @param options Configuration options including optional dataFilePath for auto-load
+   * @returns Promise resolving to initialized SimpleDB instance
+   */
+  static async create(options?: SimpleDBOptions): Promise<SimpleDB> {
+    const db = new SimpleDB();
+
+    if (options?.dataFilePath) {
+      // Try to load from disk if file exists
+      try {
+        await db.load(options.dataFilePath);
+      } catch (error) {
+        // File doesn't exist - start with empty database
+        if ((error as Error).message.includes('Database file not found')) {
+          // Silently start with empty database
+          return db;
+        }
+        // Re-throw other errors (invalid JSON, unsupported version, etc.)
+        throw error;
+      }
+    }
+
+    return db;
+  }
 
   // Create a new table
   async createTable(tableName: string, schema?: Schema): Promise<void> {
