@@ -8,63 +8,63 @@ describe('SimpleDB', () => {
   });
 
   describe('createTable', () => {
-    it('should create a new table', () => {
-      expect(() => db.createTable('users')).not.toThrow();
+    it('should create a new table', async () => {
+      await expect(db.createTable('users')).resolves.not.toThrow();
       expect(db.selectAll('users')).toEqual([]);
     });
 
-    it('should throw error when creating table that already exists', () => {
-      db.createTable('users');
-      expect(() => db.createTable('users')).toThrow(
+    it('should throw error when creating table that already exists', async () => {
+      await db.createTable('users');
+      await expect(db.createTable('users')).rejects.toThrow(
         'Table users already exists'
       );
     });
   });
 
   describe('insert', () => {
-    beforeEach(() => {
-      db.createTable('users');
+    beforeEach(async () => {
+      await db.createTable('users');
     });
 
-    it('should insert a row into existing table', () => {
+    it('should insert a row into existing table', async () => {
       const row = { id: 1, name: 'Alice', age: 30 };
-      db.insert('users', row);
+      await db.insert('users', row);
       expect(db.selectAll('users')).toEqual([row]);
     });
 
-    it('should create a copy of the inserted row', () => {
+    it('should create a copy of the inserted row', async () => {
       const row = { id: 1, name: 'Alice', age: 30 };
-      db.insert('users', row);
+      await db.insert('users', row);
       row.name = 'Bob'; // Mutate original
       expect(db.selectAll('users')[0].name).toBe('Alice');
     });
 
-    it('should throw error when inserting into non-existent table', () => {
-      expect(() => db.insert('nonexistent', { id: 1 })).toThrow(
+    it('should throw error when inserting into non-existent table', async () => {
+      await expect(db.insert('nonexistent', { id: 1 })).rejects.toThrow(
         'Table nonexistent does not exist'
       );
     });
   });
 
   describe('selectAll', () => {
-    beforeEach(() => {
-      db.createTable('users');
+    beforeEach(async () => {
+      await db.createTable('users');
     });
 
     it('should return empty array for empty table', () => {
       expect(db.selectAll('users')).toEqual([]);
     });
 
-    it('should return all rows from table', () => {
+    it('should return all rows from table', async () => {
       const row1 = { id: 1, name: 'Alice' };
       const row2 = { id: 2, name: 'Bob' };
-      db.insert('users', row1);
-      db.insert('users', row2);
+      await db.insert('users', row1);
+      await db.insert('users', row2);
       expect(db.selectAll('users')).toEqual([row1, row2]);
     });
 
-    it('should return copies of rows', () => {
-      db.insert('users', { id: 1, name: 'Alice' });
+    it('should return copies of rows', async () => {
+      await db.insert('users', { id: 1, name: 'Alice' });
       const result = db.selectAll('users');
       result[0].name = 'Bob';
       expect(db.selectAll('users')[0].name).toBe('Alice');
@@ -78,11 +78,11 @@ describe('SimpleDB', () => {
   });
 
   describe('select', () => {
-    beforeEach(() => {
-      db.createTable('users');
-      db.insert('users', { id: 1, name: 'Alice', age: 30 });
-      db.insert('users', { id: 2, name: 'Bob', age: 25 });
-      db.insert('users', { id: 3, name: 'Charlie', age: 35 });
+    beforeEach(async () => {
+      await db.createTable('users');
+      await db.insert('users', { id: 1, name: 'Alice', age: 30 });
+      await db.insert('users', { id: 2, name: 'Bob', age: 25 });
+      await db.insert('users', { id: 3, name: 'Charlie', age: 35 });
     });
 
     it('should return rows matching condition', () => {
@@ -113,15 +113,15 @@ describe('SimpleDB', () => {
   });
 
   describe('delete', () => {
-    beforeEach(() => {
-      db.createTable('users');
-      db.insert('users', { id: 1, name: 'Alice', age: 30 });
-      db.insert('users', { id: 2, name: 'Bob', age: 25 });
-      db.insert('users', { id: 3, name: 'Charlie', age: 35 });
+    beforeEach(async () => {
+      await db.createTable('users');
+      await db.insert('users', { id: 1, name: 'Alice', age: 30 });
+      await db.insert('users', { id: 2, name: 'Bob', age: 25 });
+      await db.insert('users', { id: 3, name: 'Charlie', age: 35 });
     });
 
-    it('should delete rows matching condition and return count', () => {
-      const deletedCount = db.delete('users', (row: Row) => row.age > 30);
+    it('should delete rows matching condition and return count', async () => {
+      const deletedCount = await db.delete('users', (row: Row) => row.age > 30);
       expect(deletedCount).toBe(1);
       expect(db.selectAll('users')).toHaveLength(2);
       expect(db.selectAll('users')).toEqual([
@@ -130,35 +130,35 @@ describe('SimpleDB', () => {
       ]);
     });
 
-    it('should return 0 when no rows match condition', () => {
-      const deletedCount = db.delete('users', (row: Row) => row.age > 50);
+    it('should return 0 when no rows match condition', async () => {
+      const deletedCount = await db.delete('users', (row: Row) => row.age > 50);
       expect(deletedCount).toBe(0);
       expect(db.selectAll('users')).toHaveLength(3);
     });
 
-    it('should delete all rows when all match condition', () => {
-      const deletedCount = db.delete('users', () => true);
+    it('should delete all rows when all match condition', async () => {
+      const deletedCount = await db.delete('users', () => true);
       expect(deletedCount).toBe(3);
       expect(db.selectAll('users')).toEqual([]);
     });
 
-    it('should throw error for non-existent table', () => {
-      expect(() =>
+    it('should throw error for non-existent table', async () => {
+      await expect(
         db.delete('nonexistent', (row: Row) => row.id === 1)
-      ).toThrow('Table nonexistent does not exist');
+      ).rejects.toThrow('Table nonexistent does not exist');
     });
   });
 
   describe('update', () => {
-    beforeEach(() => {
-      db.createTable('users');
-      db.insert('users', { id: 1, name: 'Alice', age: 30 });
-      db.insert('users', { id: 2, name: 'Bob', age: 25 });
-      db.insert('users', { id: 3, name: 'Charlie', age: 35 });
+    beforeEach(async () => {
+      await db.createTable('users');
+      await db.insert('users', { id: 1, name: 'Alice', age: 30 });
+      await db.insert('users', { id: 2, name: 'Bob', age: 25 });
+      await db.insert('users', { id: 3, name: 'Charlie', age: 35 });
     });
 
-    it('should update rows matching condition and return count', () => {
-      const updatedCount = db.update(
+    it('should update rows matching condition and return count', async () => {
+      const updatedCount = await db.update(
         'users',
         (row: Row) => row.name === 'Bob',
         { age: 26 }
@@ -169,92 +169,109 @@ describe('SimpleDB', () => {
       expect(bob.age).toBe(26);
     });
 
-    it('should update multiple rows when multiple match', () => {
-      const updatedCount = db.update('users', (row: Row) => row.age >= 30, {
-        status: 'senior',
-      });
+    it('should update multiple rows when multiple match', async () => {
+      const updatedCount = await db.update(
+        'users',
+        (row: Row) => row.age >= 30,
+        {
+          status: 'senior',
+        }
+      );
       expect(updatedCount).toBe(2);
 
       const seniors = db.select('users', (row: Row) => row.status === 'senior');
       expect(seniors).toHaveLength(2);
     });
 
-    it('should return 0 when no rows match condition', () => {
-      const updatedCount = db.update('users', (row: Row) => row.age > 50, {
-        status: 'elderly',
-      });
+    it('should return 0 when no rows match condition', async () => {
+      const updatedCount = await db.update(
+        'users',
+        (row: Row) => row.age > 50,
+        {
+          status: 'elderly',
+        }
+      );
       expect(updatedCount).toBe(0);
     });
 
-    it('should partially update rows', () => {
-      db.update('users', (row: Row) => row.name === 'Alice', { age: 31 });
+    it('should partially update rows', async () => {
+      await db.update('users', (row: Row) => row.name === 'Alice', { age: 31 });
 
       const alice = db.select('users', (row: Row) => row.name === 'Alice')[0];
       expect(alice).toEqual({ id: 1, name: 'Alice', age: 31 });
     });
 
-    it('should throw error for non-existent table', () => {
-      expect(() =>
+    it('should throw error for non-existent table', async () => {
+      await expect(
         db.update('nonexistent', (row: Row) => row.id === 1, { name: 'test' })
-      ).toThrow('Table nonexistent does not exist');
+      ).rejects.toThrow('Table nonexistent does not exist');
     });
   });
 
   describe('integration tests', () => {
-    it('should handle complex workflow', () => {
+    it('should handle complex workflow', async () => {
       // Create multiple tables
-      db.createTable('users');
-      db.createTable('posts');
+      await db.createTable('users');
+      await db.createTable('posts');
 
       // Insert data
-      db.insert('users', { id: 1, name: 'Alice', role: 'admin' });
-      db.insert('users', { id: 2, name: 'Bob', role: 'user' });
-      db.insert('posts', { id: 1, title: 'Hello World', authorId: 1 });
-      db.insert('posts', { id: 2, title: 'TypeScript Tips', authorId: 1 });
+      await db.insert('users', { id: 1, name: 'Alice', role: 'admin' });
+      await db.insert('users', { id: 2, name: 'Bob', role: 'user' });
+      await db.insert('posts', { id: 1, title: 'Hello World', authorId: 1 });
+      await db.insert('posts', {
+        id: 2,
+        title: 'TypeScript Tips',
+        authorId: 1,
+      });
 
       // Query and verify
       expect(db.selectAll('users')).toHaveLength(2);
       expect(db.selectAll('posts')).toHaveLength(2);
 
       // Update and verify
-      db.update('users', (row: Row) => row.id === 2, { role: 'moderator' });
+      await db.update('users', (row: Row) => row.id === 2, {
+        role: 'moderator',
+      });
       const bob = db.select('users', (row: Row) => row.id === 2)[0];
       expect(bob.role).toBe('moderator');
 
       // Delete and verify
-      const deletedPosts = db.delete('posts', (row: Row) => row.authorId === 1);
+      const deletedPosts = await db.delete(
+        'posts',
+        (row: Row) => row.authorId === 1
+      );
       expect(deletedPosts).toBe(2);
       expect(db.selectAll('posts')).toHaveLength(0);
     });
   });
 
   describe('createIndex', () => {
-    beforeEach(() => {
-      db.createTable('users');
-      db.insert('users', { id: 1, name: 'Alice', age: 30 });
-      db.insert('users', { id: 2, name: 'Bob', age: 25 });
-      db.insert('users', { id: 3, name: 'Charlie', age: 30 });
+    beforeEach(async () => {
+      await db.createTable('users');
+      await db.insert('users', { id: 1, name: 'Alice', age: 30 });
+      await db.insert('users', { id: 2, name: 'Bob', age: 25 });
+      await db.insert('users', { id: 3, name: 'Charlie', age: 30 });
     });
 
-    it('should create an index on a column', () => {
-      expect(() => db.createIndex('users', 'age')).not.toThrow();
+    it('should create an index on a column', async () => {
+      await expect(db.createIndex('users', 'age')).resolves.not.toThrow();
     });
 
-    it('should throw error when creating duplicate index', () => {
-      db.createIndex('users', 'age');
-      expect(() => db.createIndex('users', 'age')).toThrow(
+    it('should throw error when creating duplicate index', async () => {
+      await db.createIndex('users', 'age');
+      await expect(db.createIndex('users', 'age')).rejects.toThrow(
         'Index on users.age already exists'
       );
     });
 
-    it('should throw error when creating index on non-existent table', () => {
-      expect(() => db.createIndex('nonexistent', 'age')).toThrow(
+    it('should throw error when creating index on non-existent table', async () => {
+      await expect(db.createIndex('nonexistent', 'age')).rejects.toThrow(
         'Table nonexistent does not exist'
       );
     });
 
-    it('should build index from existing data', () => {
-      db.createIndex('users', 'age');
+    it('should build index from existing data', async () => {
+      await db.createIndex('users', 'age');
       const result = db.selectByIndex('users', 'age', 30);
       expect(result).toHaveLength(2);
       expect(result).toEqual([
@@ -265,35 +282,35 @@ describe('SimpleDB', () => {
   });
 
   describe('dropIndex', () => {
-    beforeEach(() => {
-      db.createTable('users');
-      db.createIndex('users', 'age');
+    beforeEach(async () => {
+      await db.createTable('users');
+      await db.createIndex('users', 'age');
     });
 
-    it('should drop an existing index', () => {
-      expect(() => db.dropIndex('users', 'age')).not.toThrow();
+    it('should drop an existing index', async () => {
+      await expect(db.dropIndex('users', 'age')).resolves.not.toThrow();
     });
 
-    it('should throw error when dropping non-existent index', () => {
-      expect(() => db.dropIndex('users', 'name')).toThrow(
+    it('should throw error when dropping non-existent index', async () => {
+      await expect(db.dropIndex('users', 'name')).rejects.toThrow(
         'Index on users.name does not exist'
       );
     });
 
-    it('should throw error when dropping index on non-existent table', () => {
-      expect(() => db.dropIndex('nonexistent', 'age')).toThrow(
+    it('should throw error when dropping index on non-existent table', async () => {
+      await expect(db.dropIndex('nonexistent', 'age')).rejects.toThrow(
         'Table nonexistent does not exist'
       );
     });
   });
 
   describe('selectByIndex', () => {
-    beforeEach(() => {
-      db.createTable('users');
-      db.insert('users', { id: 1, name: 'Alice', age: 30 });
-      db.insert('users', { id: 2, name: 'Bob', age: 25 });
-      db.insert('users', { id: 3, name: 'Charlie', age: 30 });
-      db.createIndex('users', 'age');
+    beforeEach(async () => {
+      await db.createTable('users');
+      await db.insert('users', { id: 1, name: 'Alice', age: 30 });
+      await db.insert('users', { id: 2, name: 'Bob', age: 25 });
+      await db.insert('users', { id: 3, name: 'Charlie', age: 30 });
+      await db.createIndex('users', 'age');
     });
 
     it('should select rows using index', () => {
@@ -330,25 +347,25 @@ describe('SimpleDB', () => {
   });
 
   describe('index maintenance', () => {
-    beforeEach(() => {
-      db.createTable('users');
-      db.createIndex('users', 'age');
+    beforeEach(async () => {
+      await db.createTable('users');
+      await db.createIndex('users', 'age');
     });
 
-    it('should update index when inserting new rows', () => {
-      db.insert('users', { id: 1, name: 'Alice', age: 30 });
-      db.insert('users', { id: 2, name: 'Bob', age: 30 });
+    it('should update index when inserting new rows', async () => {
+      await db.insert('users', { id: 1, name: 'Alice', age: 30 });
+      await db.insert('users', { id: 2, name: 'Bob', age: 30 });
 
       const result = db.selectByIndex('users', 'age', 30);
       expect(result).toHaveLength(2);
     });
 
-    it('should update index when deleting rows', () => {
-      db.insert('users', { id: 1, name: 'Alice', age: 30 });
-      db.insert('users', { id: 2, name: 'Bob', age: 30 });
-      db.insert('users', { id: 3, name: 'Charlie', age: 25 });
+    it('should update index when deleting rows', async () => {
+      await db.insert('users', { id: 1, name: 'Alice', age: 30 });
+      await db.insert('users', { id: 2, name: 'Bob', age: 30 });
+      await db.insert('users', { id: 3, name: 'Charlie', age: 25 });
 
-      db.delete('users', (row: Row) => row.age === 30);
+      await db.delete('users', (row: Row) => row.age === 30);
 
       const result = db.selectByIndex('users', 'age', 30);
       expect(result).toEqual([]);
@@ -357,11 +374,11 @@ describe('SimpleDB', () => {
       expect(result25).toHaveLength(1);
     });
 
-    it('should update index when updating indexed column', () => {
-      db.insert('users', { id: 1, name: 'Alice', age: 30 });
-      db.insert('users', { id: 2, name: 'Bob', age: 25 });
+    it('should update index when updating indexed column', async () => {
+      await db.insert('users', { id: 1, name: 'Alice', age: 30 });
+      await db.insert('users', { id: 2, name: 'Bob', age: 25 });
 
-      db.update('users', (row: Row) => row.name === 'Bob', { age: 30 });
+      await db.update('users', (row: Row) => row.name === 'Bob', { age: 30 });
 
       const result = db.selectByIndex('users', 'age', 30);
       expect(result).toHaveLength(2);
@@ -370,11 +387,18 @@ describe('SimpleDB', () => {
       expect(result25).toEqual([]);
     });
 
-    it('should not rebuild index when updating non-indexed column', () => {
-      db.insert('users', { id: 1, name: 'Alice', age: 30, status: 'active' });
+    it('should not rebuild index when updating non-indexed column', async () => {
+      await db.insert('users', {
+        id: 1,
+        name: 'Alice',
+        age: 30,
+        status: 'active',
+      });
 
       // This update should not rebuild the index since 'status' is not indexed
-      db.update('users', (row: Row) => row.id === 1, { status: 'inactive' });
+      await db.update('users', (row: Row) => row.id === 1, {
+        status: 'inactive',
+      });
 
       const result = db.selectByIndex('users', 'age', 30);
       expect(result).toHaveLength(1);
@@ -383,19 +407,19 @@ describe('SimpleDB', () => {
   });
 
   describe('dropTable', () => {
-    beforeEach(() => {
-      db.createTable('users');
-      db.insert('users', { id: 1, name: 'Alice' });
-      db.createIndex('users', 'name');
+    beforeEach(async () => {
+      await db.createTable('users');
+      await db.insert('users', { id: 1, name: 'Alice' });
+      await db.createIndex('users', 'name');
     });
 
-    it('should drop table and its indexes', () => {
-      expect(() => db.dropTable('users')).not.toThrow();
+    it('should drop table and its indexes', async () => {
+      await expect(db.dropTable('users')).resolves.not.toThrow();
       expect(() => db.selectAll('users')).toThrow('Table users does not exist');
     });
 
-    it('should throw error when dropping non-existent table', () => {
-      expect(() => db.dropTable('nonexistent')).toThrow(
+    it('should throw error when dropping non-existent table', async () => {
+      await expect(db.dropTable('nonexistent')).rejects.toThrow(
         'Table nonexistent does not exist'
       );
     });
@@ -475,56 +499,56 @@ describe('SimpleDB', () => {
   });
 
   describe('Primary Key Enforcement', () => {
-    beforeEach(() => {
-      db.createTable('users');
+    beforeEach(async () => {
+      await db.createTable('users');
     });
 
-    it('should prevent inserting duplicate id values', () => {
-      db.insert('users', { id: 1, name: 'Alice' });
-      expect(() => db.insert('users', { id: 1, name: 'Bob' })).toThrow(
+    it('should prevent inserting duplicate id values', async () => {
+      await db.insert('users', { id: 1, name: 'Alice' });
+      await expect(db.insert('users', { id: 1, name: 'Bob' })).rejects.toThrow(
         'Primary key violation: Row with id=1 already exists in table users'
       );
     });
 
-    it('should allow inserting different id values', () => {
-      db.insert('users', { id: 1, name: 'Alice' });
-      db.insert('users', { id: 2, name: 'Bob' });
+    it('should allow inserting different id values', async () => {
+      await db.insert('users', { id: 1, name: 'Alice' });
+      await db.insert('users', { id: 2, name: 'Bob' });
       expect(db.selectAll('users')).toHaveLength(2);
     });
 
-    it('should prevent updating to duplicate id value', () => {
-      db.insert('users', { id: 1, name: 'Alice' });
-      db.insert('users', { id: 2, name: 'Bob' });
-      expect(() =>
+    it('should prevent updating to duplicate id value', async () => {
+      await db.insert('users', { id: 1, name: 'Alice' });
+      await db.insert('users', { id: 2, name: 'Bob' });
+      await expect(
         db.update('users', (row) => row.id === 2, { id: 1 })
-      ).toThrow(
+      ).rejects.toThrow(
         'Primary key violation: Row with id=1 already exists in table users'
       );
     });
 
-    it('should allow updating id to same value (no-op)', () => {
-      db.insert('users', { id: 1, name: 'Alice' });
-      expect(() =>
+    it('should allow updating id to same value (no-op)', async () => {
+      await db.insert('users', { id: 1, name: 'Alice' });
+      await expect(
         db.update('users', (row) => row.id === 1, {
           id: 1,
           name: 'Alice Updated',
         })
-      ).not.toThrow();
+      ).resolves.not.toThrow();
       expect(db.selectAll('users')[0].name).toBe('Alice Updated');
     });
 
-    it('should allow tables without id column to work as before', () => {
-      db.createTable('logs');
-      db.insert('logs', { message: 'Log 1', timestamp: Date.now() });
-      db.insert('logs', { message: 'Log 2', timestamp: Date.now() });
+    it('should allow tables without id column to work as before', async () => {
+      await db.createTable('logs');
+      await db.insert('logs', { message: 'Log 1', timestamp: Date.now() });
+      await db.insert('logs', { message: 'Log 2', timestamp: Date.now() });
       expect(db.selectAll('logs')).toHaveLength(2);
     });
   });
 
   describe('Schema Validation', () => {
     describe('defineSchema and getSchema', () => {
-      it('should define and retrieve schema', () => {
-        db.createTable('users');
+      it('should define and retrieve schema', async () => {
+        await db.createTable('users');
         const schema: Schema = {
           id: { type: ColumnType.NUMBER, required: true },
           name: { type: ColumnType.STRING, required: true },
@@ -534,12 +558,12 @@ describe('SimpleDB', () => {
         expect(db.getSchema('users')).toEqual(schema);
       });
 
-      it('should create table with schema', () => {
+      it('should create table with schema', async () => {
         const schema: Schema = {
           id: { type: ColumnType.NUMBER },
           name: { type: ColumnType.STRING },
         };
-        db.createTable('users', schema);
+        await db.createTable('users', schema);
         expect(db.getSchema('users')).toEqual(schema);
       });
 
@@ -552,14 +576,14 @@ describe('SimpleDB', () => {
         );
       });
 
-      it('should return undefined for table without schema', () => {
-        db.createTable('users');
+      it('should return undefined for table without schema', async () => {
+        await db.createTable('users');
         expect(db.getSchema('users')).toBeUndefined();
       });
     });
 
     describe('Type validation', () => {
-      beforeEach(() => {
+      beforeEach(async () => {
         const schema: Schema = {
           id: { type: ColumnType.NUMBER },
           name: { type: ColumnType.STRING },
@@ -567,10 +591,10 @@ describe('SimpleDB', () => {
           active: { type: ColumnType.BOOLEAN },
           createdAt: { type: ColumnType.DATE },
         };
-        db.createTable('users', schema);
+        await db.createTable('users', schema);
       });
 
-      it('should accept valid data types', () => {
+      it('should accept valid data types', async () => {
         const row = {
           id: 1,
           name: 'Alice',
@@ -578,11 +602,11 @@ describe('SimpleDB', () => {
           active: true,
           createdAt: new Date('2024-01-01'),
         };
-        expect(() => db.insert('users', row)).not.toThrow();
+        await expect(db.insert('users', row)).resolves.not.toThrow();
         expect(db.selectAll('users')).toEqual([row]);
       });
 
-      it('should reject invalid string type', () => {
+      it('should reject invalid string type', async () => {
         const row = {
           id: 1,
           name: 123, // Should be string
@@ -590,12 +614,12 @@ describe('SimpleDB', () => {
           active: true,
           createdAt: new Date(),
         };
-        expect(() => db.insert('users', row)).toThrow(
+        await expect(db.insert('users', row)).rejects.toThrow(
           "Validation error in table users: Column 'name' expected type string, got number"
         );
       });
 
-      it('should reject invalid number type', () => {
+      it('should reject invalid number type', async () => {
         const row = {
           id: '1', // Should be number
           name: 'Alice',
@@ -603,12 +627,12 @@ describe('SimpleDB', () => {
           active: true,
           createdAt: new Date(),
         };
-        expect(() => db.insert('users', row)).toThrow(
+        await expect(db.insert('users', row)).rejects.toThrow(
           "Validation error in table users: Column 'id' expected type number, got string"
         );
       });
 
-      it('should reject invalid boolean type', () => {
+      it('should reject invalid boolean type', async () => {
         const row = {
           id: 1,
           name: 'Alice',
@@ -616,12 +640,12 @@ describe('SimpleDB', () => {
           active: 'yes', // Should be boolean
           createdAt: new Date(),
         };
-        expect(() => db.insert('users', row)).toThrow(
+        await expect(db.insert('users', row)).rejects.toThrow(
           "Validation error in table users: Column 'active' expected type boolean, got string"
         );
       });
 
-      it('should reject invalid date type', () => {
+      it('should reject invalid date type', async () => {
         const row = {
           id: 1,
           name: 'Alice',
@@ -629,73 +653,73 @@ describe('SimpleDB', () => {
           active: true,
           createdAt: '2024-01-01', // Should be Date object
         };
-        expect(() => db.insert('users', row)).toThrow(
+        await expect(db.insert('users', row)).rejects.toThrow(
           "Validation error in table users: Column 'createdAt' expected type date, got string"
         );
       });
     });
 
     describe('Required fields', () => {
-      beforeEach(() => {
+      beforeEach(async () => {
         const schema: Schema = {
           id: { type: ColumnType.NUMBER, required: true },
           name: { type: ColumnType.STRING, required: true },
           email: { type: ColumnType.STRING, required: false },
         };
-        db.createTable('users', schema);
+        await db.createTable('users', schema);
       });
 
-      it('should accept row with all required fields', () => {
+      it('should accept row with all required fields', async () => {
         const row = { id: 1, name: 'Alice' };
-        expect(() => db.insert('users', row)).not.toThrow();
+        await expect(db.insert('users', row)).resolves.not.toThrow();
       });
 
-      it('should reject row missing required field', () => {
+      it('should reject row missing required field', async () => {
         const row = { id: 1 }; // Missing name
-        expect(() => db.insert('users', row)).toThrow(
+        await expect(db.insert('users', row)).rejects.toThrow(
           "Validation error in table users: Column 'name' is required"
         );
       });
 
-      it('should accept row missing optional field', () => {
+      it('should accept row missing optional field', async () => {
         const row = { id: 1, name: 'Alice' }; // Email is optional
-        expect(() => db.insert('users', row)).not.toThrow();
+        await expect(db.insert('users', row)).resolves.not.toThrow();
         expect(db.selectAll('users')).toEqual([row]);
       });
 
-      it('should accept row with optional field included', () => {
+      it('should accept row with optional field included', async () => {
         const row = { id: 1, name: 'Alice', email: 'alice@example.com' };
-        expect(() => db.insert('users', row)).not.toThrow();
+        await expect(db.insert('users', row)).resolves.not.toThrow();
         expect(db.selectAll('users')).toEqual([row]);
       });
     });
 
     describe('Nullable fields', () => {
-      beforeEach(() => {
+      beforeEach(async () => {
         const schema: Schema = {
           id: { type: ColumnType.NUMBER },
           name: { type: ColumnType.STRING, nullable: false },
           email: { type: ColumnType.STRING, nullable: true },
         };
-        db.createTable('users', schema);
+        await db.createTable('users', schema);
       });
 
-      it('should reject null value for non-nullable field', () => {
+      it('should reject null value for non-nullable field', async () => {
         const row = { id: 1, name: null, email: 'alice@example.com' };
-        expect(() => db.insert('users', row)).toThrow(
+        await expect(db.insert('users', row)).rejects.toThrow(
           "Validation error in table users: Column 'name' cannot be null"
         );
       });
 
-      it('should accept null value for nullable field', () => {
+      it('should accept null value for nullable field', async () => {
         const row = { id: 1, name: 'Alice', email: null };
-        expect(() => db.insert('users', row)).not.toThrow();
+        await expect(db.insert('users', row)).resolves.not.toThrow();
         expect(db.selectAll('users')).toEqual([row]);
       });
 
-      it('should accept non-null value for nullable field', () => {
+      it('should accept non-null value for nullable field', async () => {
         const row = { id: 1, name: 'Alice', email: 'alice@example.com' };
-        expect(() => db.insert('users', row)).not.toThrow();
+        await expect(db.insert('users', row)).resolves.not.toThrow();
         expect(db.selectAll('users')).toEqual([row]);
       });
     });
@@ -751,88 +775,99 @@ describe('SimpleDB', () => {
     });
 
     describe('Validation on update', () => {
-      beforeEach(() => {
+      beforeEach(async () => {
         const schema: Schema = {
           id: { type: ColumnType.NUMBER },
           name: { type: ColumnType.STRING },
           age: { type: ColumnType.NUMBER },
           active: { type: ColumnType.BOOLEAN },
         };
-        db.createTable('users', schema);
-        db.insert('users', { id: 1, name: 'Alice', age: 30, active: true });
+        await db.createTable('users', schema);
+        await db.insert('users', {
+          id: 1,
+          name: 'Alice',
+          age: 30,
+          active: true,
+        });
       });
 
-      it('should accept valid update', () => {
-        expect(() =>
+      it('should accept valid update', async () => {
+        await expect(
           db.update('users', (row) => row.id === 1, { age: 31 })
-        ).not.toThrow();
+        ).resolves.not.toThrow();
         expect(db.selectAll('users')[0].age).toBe(31);
       });
 
-      it('should reject update with wrong type', () => {
-        expect(() =>
+      it('should reject update with wrong type', async () => {
+        await expect(
           db.update('users', (row) => row.id === 1, { age: '31' as any })
-        ).toThrow(
+        ).rejects.toThrow(
           "Validation error in table users: Column 'age' expected type number, got string"
         );
       });
 
-      it('should allow partial update without all required fields', () => {
+      it('should allow partial update without all required fields', async () => {
         // Updates can be partial - only the fields being updated are validated
-        expect(() =>
+        await expect(
           db.update('users', (row) => row.id === 1, { name: 'Bob' })
-        ).not.toThrow();
+        ).resolves.not.toThrow();
         const result = db.selectAll('users')[0];
         expect(result.name).toBe('Bob');
         expect(result.age).toBe(30); // Unchanged
       });
 
-      it('should reject null value for non-nullable field in update', () => {
+      it('should reject null value for non-nullable field in update', async () => {
         const schema: Schema = {
           id: { type: ColumnType.NUMBER },
           name: { type: ColumnType.STRING, nullable: false },
         };
-        db.createTable('products', schema);
-        db.insert('products', { id: 1, name: 'Product 1' });
+        await db.createTable('products', schema);
+        await db.insert('products', { id: 1, name: 'Product 1' });
 
-        expect(() =>
+        await expect(
           db.update('products', (row) => row.id === 1, { name: null })
-        ).toThrow(
+        ).rejects.toThrow(
           "Validation error in table products: Column 'name' cannot be null"
         );
       });
     });
 
     describe('Schema validation with indexes', () => {
-      it('should maintain indexes with validated data', () => {
+      it('should maintain indexes with validated data', async () => {
         const schema: Schema = {
           id: { type: ColumnType.NUMBER },
           category: { type: ColumnType.STRING },
           price: { type: ColumnType.NUMBER },
         };
-        db.createTable('products', schema);
-        db.createIndex('products', 'category');
+        await db.createTable('products', schema);
+        await db.createIndex('products', 'category');
 
-        db.insert('products', {
+        await db.insert('products', {
           id: 1,
           category: 'Electronics',
           price: 100,
         });
-        db.insert('products', { id: 2, category: 'Electronics', price: 200 });
+        await db.insert('products', {
+          id: 2,
+          category: 'Electronics',
+          price: 200,
+        });
 
         const result = db.selectByIndex('products', 'category', 'Electronics');
         expect(result).toHaveLength(2);
       });
 
-      it('should reject invalid data even with index', () => {
+      it('should reject invalid data even with index', async () => {
         const schema: Schema = {
           id: { type: ColumnType.NUMBER },
           category: { type: ColumnType.STRING },
         };
-        db.createTable('products', schema);
-        db.createIndex('products', 'category');
+        await db.createTable('products', schema);
+        await db.createIndex('products', 'category');
 
-        expect(() => db.insert('products', { id: 1, category: 123 })).toThrow(
+        await expect(
+          db.insert('products', { id: 1, category: 123 })
+        ).rejects.toThrow(
           "Validation error in table products: Column 'category' expected type string, got number"
         );
       });
@@ -1159,9 +1194,7 @@ describe('SimpleDB', () => {
 
         // Cleanup
         const fs = await import('fs/promises');
-        await fs.unlink(nestedPath);
-        await fs.rmdir('./test-data/nested');
-        await fs.rmdir('./test-data');
+        await fs.rm('./test-data', { recursive: true });
       });
 
       it('should handle complex data types in rows', async () => {

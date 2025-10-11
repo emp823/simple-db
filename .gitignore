@@ -69,3 +69,6 @@ logs
 
 # Yarn Integrity file
 .yarn-integrity
+
+.claude
+.claude/

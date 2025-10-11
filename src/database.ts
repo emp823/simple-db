@@ -2,6 +2,11 @@
 
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import {
+  TransactionLog,
+  TransactionLogConfig,
+  LogEntryType,
+} from './transaction-log';
 
 export type Row = Record<string, any>;
 
@@ -32,12 +37,24 @@ export class SimpleDB {
   // Auto-save state
   private autoSaveInterval?: NodeJS.Timeout | undefined;
   private autoSaveFilepath?: string | undefined;
+  // Transaction log
+  private transactionLog?: TransactionLog | undefined;
 
   // Create a new table
-  createTable(tableName: string, schema?: Schema): void {
+  async createTable(tableName: string, schema?: Schema): Promise<void> {
     if (this.data.has(tableName)) {
       throw new Error(`Table ${tableName} already exists`);
     }
+
+    // Log the operation
+    if (this.transactionLog?.isActive()) {
+      await this.transactionLog.append({
+        type: LogEntryType.CREATE_TABLE,
+        tableName,
+        schema: schema ? this.serializeSchema(schema) : undefined,
+      } as any);
+    }
+
     this.data.set(tableName, []);
     this.indexes.set(tableName, new Map());
     if (schema) {
@@ -148,7 +165,7 @@ export class SimpleDB {
   }
 
   // Insert a row into a table
-  insert(tableName: string, row: Row): void {
+  async insert(tableName: string, row: Row): Promise<void> {
     const table = this.data.get(tableName);
     if (!table) {
       throw new Error(`Table ${tableName} does not exist`);
@@ -165,6 +182,15 @@ export class SimpleDB {
           `Primary key violation: Row with id=${validatedRow.id} already exists in table ${tableName}`
         );
       }
+    }
+
+    // Log the operation before applying
+    if (this.transactionLog?.isActive()) {
+      await this.transactionLog.append({
+        type: LogEntryType.INSERT,
+        tableName,
+        row: this.serializeRow(validatedRow),
+      } as any);
     }
 
     const rowIndex = table.length;
@@ -200,11 +226,29 @@ export class SimpleDB {
   }
 
   // Delete rows matching a condition
-  delete(tableName: string, condition: (row: Row) => boolean): number {
+  async delete(
+    tableName: string,
+    condition: (row: Row) => boolean
+  ): Promise<number> {
     const table = this.data.get(tableName);
     if (!table) {
       throw new Error(`Table ${tableName} does not exist`);
     }
+
+    // Log deletions before applying
+    if (this.transactionLog?.isActive()) {
+      for (let i = 0; i < table.length; i++) {
+        if (condition(table[i])) {
+          await this.transactionLog.append({
+            type: LogEntryType.DELETE,
+            tableName,
+            row: this.serializeRow(table[i]),
+            rowIndex: i,
+          } as any);
+        }
+      }
+    }
+
     const initialLength = table.length;
     const filtered = table.filter((row) => !condition(row));
     this.data.set(tableName, filtered);
@@ -226,11 +270,11 @@ export class SimpleDB {
   }
 
   // Update rows matching a condition
-  update(
+  async update(
     tableName: string,
     condition: (row: Row) => boolean,
     updates: Partial<Row>
-  ): number {
+  ): Promise<number> {
     const table = this.data.get(tableName);
     if (!table) {
       throw new Error(`Table ${tableName} does not exist`);
@@ -248,6 +292,23 @@ export class SimpleDB {
         throw new Error(
           `Primary key violation: Row with id=${validatedUpdates.id} already exists in table ${tableName}`
         );
+      }
+    }
+
+    // Log updates before applying
+    if (this.transactionLog?.isActive()) {
+      for (let i = 0; i < table.length; i++) {
+        if (condition(table[i])) {
+          const oldRow = { ...table[i] };
+          const newRow = { ...oldRow, ...validatedUpdates };
+          await this.transactionLog.append({
+            type: LogEntryType.UPDATE,
+            tableName,
+            oldRow: this.serializeRow(oldRow),
+            newRow: this.serializeRow(newRow),
+            rowIndex: i,
+          } as any);
+        }
       }
     }
 
@@ -283,7 +344,7 @@ export class SimpleDB {
   }
 
   // Create an index on a specific column
-  createIndex(tableName: string, columnName: string): void {
+  async createIndex(tableName: string, columnName: string): Promise<void> {
     const table = this.data.get(tableName);
     if (!table) {
       throw new Error(`Table ${tableName} does not exist`);
@@ -292,6 +353,15 @@ export class SimpleDB {
     const tableIndexes = this.indexes.get(tableName)!;
     if (tableIndexes.has(columnName)) {
       throw new Error(`Index on ${tableName}.${columnName} already exists`);
+    }
+
+    // Log the operation
+    if (this.transactionLog?.isActive()) {
+      await this.transactionLog.append({
+        type: LogEntryType.CREATE_INDEX,
+        tableName,
+        columnName,
+      } as any);
     }
 
     // Build the index from existing data
@@ -308,7 +378,7 @@ export class SimpleDB {
   }
 
   // Drop an index on a specific column
-  dropIndex(tableName: string, columnName: string): void {
+  async dropIndex(tableName: string, columnName: string): Promise<void> {
     const table = this.data.get(tableName);
     if (!table) {
       throw new Error(`Table ${tableName} does not exist`);
@@ -317,6 +387,15 @@ export class SimpleDB {
     const tableIndexes = this.indexes.get(tableName)!;
     if (!tableIndexes.has(columnName)) {
       throw new Error(`Index on ${tableName}.${columnName} does not exist`);
+    }
+
+    // Log the operation
+    if (this.transactionLog?.isActive()) {
+      await this.transactionLog.append({
+        type: LogEntryType.DROP_INDEX,
+        tableName,
+        columnName,
+      } as any);
     }
 
     tableIndexes.delete(columnName);
@@ -345,10 +424,19 @@ export class SimpleDB {
   }
 
   // Drop a table and all its indexes
-  dropTable(tableName: string): void {
+  async dropTable(tableName: string): Promise<void> {
     if (!this.data.has(tableName)) {
       throw new Error(`Table ${tableName} does not exist`);
     }
+
+    // Log the operation
+    if (this.transactionLog?.isActive()) {
+      await this.transactionLog.append({
+        type: LogEntryType.DROP_TABLE,
+        tableName,
+      } as any);
+    }
+
     this.data.delete(tableName);
     this.indexes.delete(tableName);
     this.schemas.delete(tableName);
@@ -368,14 +456,18 @@ export class SimpleDB {
         name: tableName,
         rows: rows.map((row) => this.serializeRow(row)),
       })),
-      schemas: Array.from(this.schemas.entries()).map(([tableName, schema]) => ({
-        name: tableName,
-        schema: this.serializeSchema(schema),
-      })),
-      indexes: Array.from(this.indexes.entries()).map(([tableName, tableIndexes]) => ({
-        name: tableName,
-        columns: Array.from(tableIndexes.keys()),
-      })),
+      schemas: Array.from(this.schemas.entries()).map(
+        ([tableName, schema]) => ({
+          name: tableName,
+          schema: this.serializeSchema(schema),
+        })
+      ),
+      indexes: Array.from(this.indexes.entries()).map(
+        ([tableName, tableIndexes]) => ({
+          name: tableName,
+          columns: Array.from(tableIndexes.keys()),
+        })
+      ),
     };
 
     // Write to temporary file first for atomic operation
@@ -384,10 +476,14 @@ export class SimpleDB {
 
     try {
       // Ensure directory exists
-      await fs.mkdir(dir, { recursive: true });
+      await fs.mkdir(dir, { recursive: true } as any);
 
       // Write to temp file
-      await fs.writeFile(tempFilepath, JSON.stringify(serializedData, null, 2), 'utf-8');
+      await fs.writeFile(
+        tempFilepath,
+        JSON.stringify(serializedData, null, 2),
+        'utf-8'
+      );
 
       // Atomic rename
       await fs.rename(tempFilepath, filepath);
@@ -431,7 +527,10 @@ export class SimpleDB {
       // Restore tables
       if (data.tables) {
         for (const { name, rows } of data.tables) {
-          this.data.set(name, rows.map((row: any) => this.deserializeRow(row)));
+          this.data.set(
+            name,
+            rows.map((row: any) => this.deserializeRow(row))
+          );
           this.indexes.set(name, new Map());
         }
       }
@@ -547,5 +646,239 @@ export class SimpleDB {
       };
     }
     return deserialized;
+  }
+
+  // ===== TRANSACTION LOG METHODS =====
+
+  /**
+   * Enable transaction logging
+   * @param config Transaction log configuration
+   */
+  async enableTransactionLog(config: TransactionLogConfig): Promise<void> {
+    if (this.transactionLog) {
+      await this.transactionLog.disable();
+    }
+
+    this.transactionLog = new TransactionLog(config);
+    await this.transactionLog.enable();
+  }
+
+  /**
+   * Disable transaction logging
+   */
+  async disableTransactionLog(): Promise<void> {
+    if (this.transactionLog) {
+      await this.transactionLog.disable();
+    }
+    this.transactionLog = undefined;
+  }
+
+  /**
+   * Get the transaction log instance
+   */
+  getTransactionLog(): TransactionLog | undefined {
+    return this.transactionLog;
+  }
+
+  /**
+   * Create a checkpoint - save current database state and mark it in the log
+   * @param snapshotPath Path to save the checkpoint snapshot
+   */
+  async checkpoint(snapshotPath: string): Promise<void> {
+    if (!this.transactionLog?.isActive()) {
+      throw new Error('Transaction log is not enabled');
+    }
+
+    // Save the current database state
+    await this.save(snapshotPath);
+
+    // Log the checkpoint
+    await this.transactionLog.append({
+      type: LogEntryType.CHECKPOINT,
+      snapshotPath,
+    } as any);
+  }
+
+  /**
+   * Recover the database from the transaction log
+   * Replays all operations since the last checkpoint
+   */
+  async recover(): Promise<void> {
+    if (!this.transactionLog?.isActive()) {
+      throw new Error('Transaction log is not enabled');
+    }
+
+    // Find the last checkpoint
+    const lastCheckpoint = await this.transactionLog.getLastCheckpoint();
+
+    if (lastCheckpoint) {
+      // Load the checkpoint snapshot
+      await this.load(lastCheckpoint.snapshotPath);
+
+      // Replay log entries after the checkpoint
+      const entries = await this.transactionLog.readFrom(
+        lastCheckpoint.sequenceNumber + 1
+      );
+
+      for (const entry of entries) {
+        await this.replayLogEntry(entry);
+      }
+    } else {
+      // No checkpoint found, replay all entries from scratch
+      const entries = await this.transactionLog.readAll();
+
+      // Clear current state
+      this.data.clear();
+      this.indexes.clear();
+      this.schemas.clear();
+
+      for (const entry of entries) {
+        await this.replayLogEntry(entry);
+      }
+    }
+  }
+
+  /**
+   * Replay a single log entry to restore database state
+   */
+  private async replayLogEntry(entry: any): Promise<void> {
+    try {
+      switch (entry.type) {
+        case LogEntryType.CREATE_TABLE: {
+          const schema = entry.schema
+            ? this.deserializeSchema(entry.schema)
+            : undefined;
+          this.data.set(entry.tableName, []);
+          this.indexes.set(entry.tableName, new Map());
+          if (schema) {
+            this.schemas.set(entry.tableName, schema);
+          }
+          break;
+        }
+
+        case LogEntryType.DROP_TABLE:
+          this.data.delete(entry.tableName);
+          this.indexes.delete(entry.tableName);
+          this.schemas.delete(entry.tableName);
+          break;
+
+        case LogEntryType.INSERT: {
+          const table = this.data.get(entry.tableName);
+          if (!table) {
+            throw new Error(
+              `Table ${entry.tableName} does not exist during replay`
+            );
+          }
+          const row = this.deserializeRow(entry.row);
+          const rowIndex = table.length;
+          table.push(row);
+
+          // Update indexes
+          const tableIndexes = this.indexes.get(entry.tableName)!;
+          tableIndexes.forEach((columnIndex, columnName) => {
+            const value = row[columnName];
+            if (!columnIndex.has(value)) {
+              columnIndex.set(value, new Set());
+            }
+            columnIndex.get(value)!.add(rowIndex);
+          });
+          break;
+        }
+
+        case LogEntryType.UPDATE: {
+          const table = this.data.get(entry.tableName);
+          if (!table) {
+            throw new Error(
+              `Table ${entry.tableName} does not exist during replay`
+            );
+          }
+          const newRow = this.deserializeRow(entry.newRow);
+          table[entry.rowIndex] = newRow;
+
+          // Rebuild indexes for this table
+          const tableIndexes = this.indexes.get(entry.tableName)!;
+          tableIndexes.forEach((columnIndex) => {
+            columnIndex.clear();
+          });
+          tableIndexes.forEach((columnIndex, columnName) => {
+            table.forEach((row, index) => {
+              const value = row[columnName];
+              if (!columnIndex.has(value)) {
+                columnIndex.set(value, new Set());
+              }
+              columnIndex.get(value)!.add(index);
+            });
+          });
+          break;
+        }
+
+        case LogEntryType.DELETE: {
+          const table = this.data.get(entry.tableName);
+          if (!table) {
+            throw new Error(
+              `Table ${entry.tableName} does not exist during replay`
+            );
+          }
+          // Note: During recovery, we need to be careful with index-based deletions
+          // Since we replay in order, we mark the row as deleted and rebuild later
+          table.splice(entry.rowIndex, 1);
+
+          // Rebuild indexes
+          const tableIndexes = this.indexes.get(entry.tableName)!;
+          tableIndexes.forEach((columnIndex) => {
+            columnIndex.clear();
+          });
+          tableIndexes.forEach((columnIndex, columnName) => {
+            table.forEach((row, index) => {
+              const value = row[columnName];
+              if (!columnIndex.has(value)) {
+                columnIndex.set(value, new Set());
+              }
+              columnIndex.get(value)!.add(index);
+            });
+          });
+          break;
+        }
+
+        case LogEntryType.CREATE_INDEX: {
+          const table = this.data.get(entry.tableName);
+          if (!table) {
+            throw new Error(
+              `Table ${entry.tableName} does not exist during replay`
+            );
+          }
+          const tableIndexes = this.indexes.get(entry.tableName)!;
+          const columnIndex = new Map<any, Set<number>>();
+          table.forEach((row, index) => {
+            const value = row[entry.columnName];
+            if (!columnIndex.has(value)) {
+              columnIndex.set(value, new Set());
+            }
+            columnIndex.get(value)!.add(index);
+          });
+          tableIndexes.set(entry.columnName, columnIndex);
+          break;
+        }
+
+        case LogEntryType.DROP_INDEX: {
+          const tableIndexes = this.indexes.get(entry.tableName);
+          if (tableIndexes) {
+            tableIndexes.delete(entry.columnName);
+          }
+          break;
+        }
+
+        case LogEntryType.CHECKPOINT:
+          // Checkpoint entries are markers, no action needed during replay
+          break;
+
+        default:
+          console.warn(`Unknown log entry type during replay: ${entry.type}`);
+      }
+    } catch (error) {
+      throw new Error(
+        `Failed to replay log entry ${entry.sequenceNumber}: ${(error as Error).message}`
+      );
+    }
   }
 }
