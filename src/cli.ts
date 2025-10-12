@@ -43,9 +43,9 @@ export class SimpleDBCLI {
     console.log(`${this.colors.blue}ℹ${this.colors.reset} ${message}`);
   }
 
-  private warn(message: string): void {
-    console.log(`${this.colors.yellow}⚠${this.colors.reset} ${message}`);
-  }
+  // private warn(message: string): void {
+  //   console.log(`${this.colors.yellow}⚠${this.colors.reset} ${message}`);
+  // }
 
   private highlight(text: string): string {
     return `${this.colors.bright}${text}${this.colors.reset}`;
@@ -379,47 +379,96 @@ ${this.colors.reset}`);
     _fullInput: string
   ): Promise<void> {
     // Usage: update <table> where <json_condition> set <json_updates>
+    // OR: update <table> <json_updates> (updates all rows)
     if (args.length < 1) {
-      this.error('Usage: update <table> <json_updates>');
+      this.error(
+        'Usage: update <table> [where <json_condition> set] <json_updates>'
+      );
+      this.info(
+        'Example: update users where {"department": "Engineering"} set {"salary": 120000}'
+      );
       this.info('Example: update users {"age": 31} (updates all rows)');
       return;
     }
 
     const tableName = args[0];
-    const jsonMatch = _fullInput.match(/update\s+\S+\s+({.+})/i);
-
-    if (!jsonMatch) {
-      this.error('Invalid JSON. Usage: update <table> {"field": value, ...}');
-      return;
-    }
 
     try {
-      const updates = JSON.parse(jsonMatch[1]);
-      const count = await this.db!.update(tableName, () => true, updates);
-      this.success(`Updated ${count} row(s) in '${tableName}'`);
+      // Check if this is a WHERE clause syntax
+      const whereSetMatch = _fullInput.match(
+        /update\s+\S+\s+where\s+({.+?})\s+set\s+({.+})/i
+      );
+
+      if (whereSetMatch) {
+        // WHERE clause syntax: update <table> where <condition> set <updates>
+        const conditionJson = whereSetMatch[1];
+        const updatesJson = whereSetMatch[2];
+
+        const condition = this.parseCondition(conditionJson);
+        const updates = JSON.parse(updatesJson);
+
+        const count = await this.db!.update(tableName, condition, updates);
+        this.success(`Updated ${count} row(s) in '${tableName}'`);
+      } else {
+        // Simple syntax: update <table> <updates> (updates all rows)
+        const jsonMatch = _fullInput.match(/update\s+\S+\s+({.+})/i);
+
+        if (!jsonMatch) {
+          this.error(
+            'Invalid JSON. Usage: update <table> {"field": value, ...}'
+          );
+          return;
+        }
+
+        const updates = JSON.parse(jsonMatch[1]);
+        const count = await this.db!.update(tableName, () => true, updates);
+        this.success(`Updated ${count} row(s) in '${tableName}'`);
+      }
     } catch (err) {
       this.error((err as Error).message);
     }
   }
 
   private async handleDelete(args: string[]): Promise<void> {
+    // Usage: delete <table> where <json_condition>
+    // OR: delete <table> all (deletes all rows)
     if (args.length < 1) {
-      this.error('Usage: delete <table> [all]');
-      this.warn('This will delete ALL rows. Use: delete <table> all');
+      this.error('Usage: delete <table> [where <json_condition> | all]');
+      this.info('Example: delete users where {"department": "Engineering"}');
+      this.info('Example: delete users all (deletes all rows)');
       return;
     }
 
     const tableName = args[0];
 
-    if (args[1] !== 'all') {
-      this.error('For safety, you must specify "all" to delete all rows');
-      this.info('Usage: delete <table> all');
-      return;
-    }
-
     try {
-      const count = await this.db!.delete(tableName, () => true);
-      this.success(`Deleted ${count} row(s) from '${tableName}'`);
+      // Check for WHERE clause
+      if (args[1] === 'where') {
+        // Extract JSON condition from full input
+        const fullInput = args.join(' ');
+        const whereMatch = fullInput.match(/where\s+({.+})/i);
+
+        if (!whereMatch) {
+          this.error(
+            'Invalid WHERE clause. Usage: delete <table> where {"field": value}'
+          );
+          return;
+        }
+
+        const conditionJson = whereMatch[1];
+        const condition = this.parseCondition(conditionJson);
+
+        const count = await this.db!.delete(tableName, condition);
+        this.success(`Deleted ${count} row(s) from '${tableName}'`);
+      } else if (args[1] === 'all') {
+        // Delete all rows
+        const count = await this.db!.delete(tableName, () => true);
+        this.success(`Deleted ${count} row(s) from '${tableName}'`);
+      } else {
+        this.error('For safety, use "where" clause or "all" keyword');
+        this.info('Usage: delete <table> where {"field": value}');
+        this.info('Usage: delete <table> all');
+      }
     } catch (err) {
       this.error((err as Error).message);
     }
@@ -629,6 +678,24 @@ ${this.colors.reset}`);
     return str.replace(/^["']|["']$/g, '');
   }
 
+  /**
+   * Parse a JSON condition object into a filter function
+   * Example: {"department": "Engineering", "age": 30} => (row) => row.department === "Engineering" && row.age === 30
+   */
+  private parseCondition(conditionJson: string): (row: any) => boolean {
+    const condition = JSON.parse(conditionJson);
+
+    return (row: any) => {
+      // Check all key-value pairs in the condition (AND logic)
+      for (const [key, value] of Object.entries(condition)) {
+        if (row[key] !== value) {
+          return false;
+        }
+      }
+      return true;
+    };
+  }
+
   private printTable(rows: any[]): void {
     if (rows.length === 0) return;
 
@@ -677,11 +744,13 @@ ${this.colors.cyan}Table Management:${this.colors.reset}
   list [tables]                   List all tables
 
 ${this.colors.cyan}Data Operations:${this.colors.reset}
-  insert <table> <json>           Insert a row
-  select <table>                  Select all rows
-  select <table> index <col> <val> Select using index
-  update <table> <json>           Update all rows
-  delete <table> all              Delete all rows
+  insert <table> <json>                 Insert a row
+  select <table>                        Select all rows
+  select <table> index <col> <val>      Select using index
+  update <table> <json>                 Update all rows
+  update <table> where <cond> set <upd> Update matching rows
+  delete <table> all                    Delete all rows
+  delete <table> where <cond>           Delete matching rows
 
 ${this.colors.cyan}Index Management:${this.colors.reset}
   create index <table> <column>   Create an index

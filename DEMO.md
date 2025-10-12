@@ -32,15 +32,44 @@ select users index department Engineering
 ### 3. Update and Delete Data
 
 ```
+# Update all rows
 update users {"age": 31}
+
+# Update specific rows with WHERE clause
+update users where {"department": "Engineering"} set {"salary": 120000}
+update users where {"id": 1} set {"age": 32, "department": "Management"}
+
+# Delete all rows
 delete users all
+
+# Delete specific rows with WHERE clause
+delete users where {"age": 25}
+delete users where {"department": "Sales"}
 ```
 
 ### 4. Work with Schemas
 
 ```
+# Define a schema on an existing table
 define schema products {"id": {"type": "number", "required": true}, "name": {"type": "string", "required": true}, "price": {"type": "number"}}
 show schema products
+
+# Create a table with a schema in one step
+create table customers {"id": {"type": "number", "required": true}, "name": {"type": "string", "required": true}, "email": {"type": "string", "required": true}, "balance": {"type": "number", "default": 0}}
+
+# Schema validation in action
+insert customers {"id": 1, "name": "Alice", "email": "alice@example.com"}
+# balance will default to 0
+
+insert customers {"id": 2, "name": "Bob"}
+# Error: Missing required field 'email'
+
+# Create a table with nullable fields
+create table orders {"id": {"type": "number", "required": true}, "customer_id": {"type": "number", "required": true}, "status": {"type": "string", "default": "pending"}, "notes": {"type": "string", "nullable": true}}
+
+# Insert with nullable field
+insert orders {"id": 1, "customer_id": 1, "notes": null}
+# status defaults to "pending", notes can be null
 ```
 
 ### 5. Persistence
@@ -74,14 +103,15 @@ $ npm run cli
 
 Type help for available commands or exit to quit.
 
-simple-db> create table employees
-✓ Table 'employees' created
+simple-db> create table employees {"id": {"type": "number", "required": true}, "name": {"type": "string", "required": true}, "role": {"type": "string", "default": "Employee"}, "salary": {"type": "number"}}
+✓ Table 'employees' created with schema
 
 simple-db> insert employees {"id": 1, "name": "Alice", "role": "Engineer", "salary": 100000}
 ✓ Row inserted into 'employees'
 
-simple-db> insert employees {"id": 2, "name": "Bob", "role": "Manager", "salary": 120000}
+simple-db> insert employees {"id": 2, "name": "Bob", "salary": 120000}
 ✓ Row inserted into 'employees'
+# Note: 'role' defaults to "Employee"
 
 simple-db> select employees
 
@@ -89,7 +119,7 @@ Found 2 row(s):
   id │ name  │ role     │ salary
   ───┼───────┼──────────┼────────
   1  │ Alice │ Engineer │ 100000
-  2  │ Bob   │ Manager  │ 120000
+  2  │ Bob   │ Employee │ 120000
 
 simple-db> create index employees role
 ✓ Index created on employees.role
@@ -101,13 +131,21 @@ Found 1 row(s):
   ───┼───────┼──────────┼────────
   1  │ Alice │ Engineer │ 100000
 
+simple-db> show schema employees
+
+Schema for 'employees':
+  id: number (required)
+  name: string (required)
+  role: string (default: "Employee")
+  salary: number
+
 simple-db> save ./demo-db.json
 ✓ Database saved to './demo-db.json'
 
 simple-db> list tables
 
 Tables:
-  employees (2 rows, indexes: role)
+  employees (2 rows, indexes: role, schema: defined)
 
 simple-db> help
 
@@ -119,11 +157,13 @@ Table Management:
   list [tables]                   List all tables
 
 Data Operations:
-  insert <table> <json>           Insert a row
-  select <table>                  Select all rows
-  select <table> index <col> <val> Select using index
-  update <table> <json>           Update all rows
-  delete <table> all              Delete all rows
+  insert <table> <json>                 Insert a row
+  select <table>                        Select all rows
+  select <table> index <col> <val>      Select using index
+  update <table> <json>                 Update all rows
+  update <table> where <cond> set <upd> Update matching rows
+  delete <table> all                    Delete all rows
+  delete <table> where <cond>           Delete matching rows
 
 Index Management:
   create index <table> <column>   Create an index
