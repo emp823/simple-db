@@ -15,7 +15,7 @@ Here's a quick demonstration of what you can do with the SimpleDB CLI:
 ### 1. Create a Table and Insert Data
 
 ```
-create table users
+create table users {"id": {"type": "number", "required": true}, "name": {"type": "string", "required": true}, "age": {"type": "number", "required": true}, "department": {"type": "string"}}
 insert users {"id": 1, "name": "Alice", "age": 30, "department": "Engineering"}
 insert users {"id": 2, "name": "Bob", "age": 25, "department": "Sales"}
 insert users {"id": 3, "name": "Charlie", "age": 35, "department": "Engineering"}
@@ -87,6 +87,8 @@ disable autosave
 enable wal ./transaction.log
 checkpoint ./checkpoint.json
 wal stats
+wal compact
+wal clear
 recover
 disable wal
 ```
@@ -147,6 +149,16 @@ simple-db> list tables
 Tables:
   employees (2 rows, indexes: role, schema: defined)
 
+simple-db> list indexes employees
+
+Indexes for table 'employees':
+  role (2 unique values)
+
+simple-db> list schemas
+
+Tables with Schemas:
+  employees (4 columns)
+
 simple-db> help
 
 Available Commands:
@@ -154,7 +166,9 @@ Available Commands:
 Table Management:
   create table <name> [schema]    Create a new table
   drop table <name>               Drop a table
-  list [tables]                   List all tables
+  list tables                     List all tables
+  list schemas                    List tables with schemas
+  list indexes <table>            List indexes for a table
 
 Data Operations:
   insert <table> <json>                 Insert a row
@@ -185,6 +199,8 @@ Write-Ahead Log:
   checkpoint <path>               Create checkpoint
   recover                         Recover from log
   wal stats                       Show log statistics
+  wal compact                     Compact transaction log
+  wal clear                       Clear transaction log
 
 Utility:
   help [command]                  Show help

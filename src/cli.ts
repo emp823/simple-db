@@ -306,8 +306,58 @@ ${this.colors.reset}`);
         );
       });
       console.log();
+    } else if (what === 'indexes') {
+      if (args.length < 2) {
+        this.error('Usage: list indexes <table>');
+        return;
+      }
+
+      const tableName = args[1];
+      const tableIndexes = (this.db as any).indexes.get(tableName);
+
+      if (!tableIndexes) {
+        this.error(`Table '${tableName}' does not exist`);
+        return;
+      }
+
+      const indexColumns = Array.from(tableIndexes.keys());
+
+      if (indexColumns.length === 0) {
+        this.info(`No indexes found for table '${tableName}'`);
+        return;
+      }
+
+      console.log(
+        `\n${this.highlight(`Indexes for table '${tableName}':`)}`
+      );
+      indexColumns.forEach((column) => {
+        const valueCount = tableIndexes.get(column)?.size || 0;
+        console.log(
+          `  ${this.colors.cyan}${column}${this.colors.reset} ${this.dim(`(${valueCount} unique values)`)}`
+        );
+      });
+      console.log();
+    } else if (what === 'schemas') {
+      // List all tables that have schemas defined
+      const schemas = (this.db as any).schemas;
+      const tablesWithSchemas = Array.from(schemas.keys());
+
+      if (tablesWithSchemas.length === 0) {
+        this.info('No schemas defined');
+        return;
+      }
+
+      console.log(`\n${this.highlight('Tables with Schemas:')}`);
+      tablesWithSchemas.forEach((table) => {
+        const schema = schemas.get(table);
+        const columnCount = Object.keys(schema).length;
+        console.log(
+          `  ${this.colors.cyan}${table}${this.colors.reset} ${this.dim(`(${columnCount} columns)`)}`
+        );
+      });
+      console.log();
     } else {
-      this.error('Usage: list [tables]');
+      this.error('Usage: list tables|indexes|schemas');
     }
   }
 
@@ -604,10 +654,12 @@ ${this.colors.reset}`);
   }
 
   private async handleWAL(args: string[]): Promise<void> {
-    if (args.length < 1 || args[0] !== 'stats') {
-      this.error('Usage: wal stats');
+    if (args.length < 1) {
+      this.error('Usage: wal stats|compact|clear');
       return;
     }
+
+    const subcommand = args[0];
 
     const log = this.db!.getTransactionLog();
     if (!log) {
@@ -615,12 +667,44 @@ ${this.colors.reset}`);
       return;
     }
 
-    const stats = await log.getStats();
-    console.log(`\n${this.highlight('Transaction Log Statistics:')}`);
-    console.log(`  Entry Count: ${stats.entryCount}`);
-    console.log(`  Sequence Number: ${stats.sequenceNumber}`);
-    console.log(`  Log Size: ${stats.logSize} bytes`);
-    console.log();
+    switch (subcommand) {
+      case 'stats': {
+        const stats = await log.getStats();
+        console.log(`\n${this.highlight('Transaction Log Statistics:')}`);
+        console.log(`  Entry Count: ${stats.entryCount}`);
+        console.log(`  Sequence Number: ${stats.sequenceNumber}`);
+        console.log(`  Log Size: ${stats.logSize} bytes`);
+        if (stats.lastCheckpoint) {
+          console.log(`  Last Checkpoint:`);
+          console.log(
+            `    Sequence: ${stats.lastCheckpoint.sequenceNumber}`
+          );
+          console.log(
+            `    Timestamp: ${stats.lastCheckpoint.timestamp}`
+          );
+          console.log(
+            `    Snapshot: ${stats.lastCheckpoint.snapshotPath}`
+          );
+        } else {
+          console.log(`  Last Checkpoint: None`);
+        }
+        console.log();
+        break;
+      }
+
+      case 'compact':
+        await log.compact();
+        this.success('Transaction log compacted');
+        break;
+
+      case 'clear':
+        await log.clear();
+        this.success('Transaction log cleared');
+        break;
+
+      default:
+        this.error('Usage: wal stats|compact|clear');
+    }
   }
 
   private parseSchema(json: string): any {
@@ -741,7 +825,9 @@ ${this.highlight('Available Commands:')}
 ${this.colors.cyan}Table Management:${this.colors.reset}
   create table <name> [schema]    Create a new table
   drop table <name>               Drop a table
-  list [tables]                   List all tables
+  list tables                     List all tables
+  list schemas                    List tables with schemas
+  list indexes <table>            List indexes for a table
 
 ${this.colors.cyan}Data Operations:${this.colors.reset}
   insert <table> <json>                 Insert a row
@@ -772,6 +858,8 @@ ${this.colors.cyan}Write-Ahead Log:${this.colors.reset}
   checkpoint <path>               Create checkpoint
   recover                         Recover from log
   wal stats                       Show log statistics
+  wal compact                     Compact transaction log
+  wal clear                       Clear transaction log
 
 ${this.colors.cyan}Utility:${this.colors.reset}
   help [command]                  Show help
