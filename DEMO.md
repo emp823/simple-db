@@ -72,7 +72,93 @@ insert orders {"id": 1, "customer_id": 1, "notes": null}
 # status defaults to "pending", notes can be null
 ```
 
-### 5. Persistence
+### 5. Constraints
+
+Enforce data integrity with UNIQUE, CHECK, and FOREIGN KEY constraints.
+
+#### UNIQUE Constraints
+
+```
+# Add unique constraint on email
+constraint add users unique uk_user_email email
+
+# Try to insert duplicate email - will fail
+insert users {"id": 4, "name": "Dave", "email": "alice@example.com"}
+# Error: Unique constraint violation
+
+# Composite unique constraint (multiple columns)
+constraint add users unique uk_user_name_dept name,department
+
+# List constraints
+constraint list users
+```
+
+#### CHECK Constraints
+
+```
+# Add check constraint for age validation
+constraint add users check ck_age_positive "age > 0"
+
+# Try to insert invalid age - will fail
+insert users {"id": 5, "name": "Eve", "age": -5}
+# Error: Check constraint violation
+
+# Check constraints work on updates too
+update users where {"id": 1} set {"age": -1}
+# Error: Check constraint violation
+```
+
+**Note:** CHECK constraints use JavaScript functions and cannot be persisted to disk. You must re-add them after loading a database.
+
+#### FOREIGN KEY Constraints
+
+```
+# Create related tables
+create table posts {"id": {"type": "number", "required": true}, "title": {"type": "string", "required": true}, "author_id": {"type": "number", "required": true}}
+
+# Add foreign key constraint
+constraint add posts fk fk_post_author author_id references users id
+
+# Try to insert post with non-existent author - will fail
+insert posts {"id": 1, "title": "Hello World", "author_id": 999}
+# Error: Foreign key constraint violation
+
+# Insert valid post
+insert posts {"id": 1, "title": "Hello World", "author_id": 1}
+# Success!
+```
+
+#### Foreign Key Actions
+
+```
+# RESTRICT (default) - prevents deletion if references exist
+constraint add posts fk fk_post_author author_id references users id
+
+# CASCADE - automatically delete related rows
+constraint add posts fk fk_post_author author_id references users id --on-delete cascade
+delete users where {"id": 1}
+# Also deletes all posts by this author
+
+# SET_NULL - set foreign key to null when parent is deleted
+constraint add posts fk fk_post_author author_id references users id --on-delete set-null
+delete users where {"id": 1}
+# Sets author_id to null for all posts by this author
+```
+
+#### Constraint Management
+
+```
+# List all constraints for a table
+constraint list users
+
+# Drop a constraint
+constraint drop users uk_user_email
+
+# List constraints after dropping
+constraint list users
+```
+
+### 6. Persistence
 
 ```
 save ./mydb.json
@@ -81,7 +167,7 @@ enable autosave ./mydb.json 10000
 disable autosave
 ```
 
-### 6. Write-Ahead Logging (WAL)
+### 7. Write-Ahead Logging (WAL)
 
 ```
 enable wal ./transaction.log
@@ -187,6 +273,14 @@ Schema:
   define schema <table> <json>    Define table schema
   show schema <table>             Show table schema
 
+Constraints:
+  constraint add <table> unique <name> <columns>              Add unique constraint
+  constraint add <table> check <name> <expression>            Add check constraint
+  constraint add <table> fk <name> <cols> references <table> <cols> [--on-delete action]
+                                                              Add foreign key constraint
+  constraint drop <table> <name>                              Drop a constraint
+  constraint list <table>                                     List constraints
+
 Persistence:
   save <path>                     Save database to file
   load <path>                     Load database from file
@@ -217,6 +311,7 @@ Goodbye!
 - **CRUD Operations**: Insert, select, update, delete
 - **Indexing**: Create indexes for O(1) lookups
 - **Schema Validation**: Define and enforce schemas
+- **Constraints**: UNIQUE, CHECK, and FOREIGN KEY constraints with CASCADE/SET_NULL actions
 - **Persistence**: Save and load database state
 - **Auto-save**: Automatically save at intervals
 - **Write-Ahead Logging**: Enable crash recovery

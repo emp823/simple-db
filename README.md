@@ -7,11 +7,14 @@ A lightweight, in-memory database implementation written in TypeScript. Perfect 
 - **In-Memory Storage**: Fast data operations with Map-based storage
 - **Primary Key Enforcement**: Automatic uniqueness constraint on `id` column
 - **Schema Validation**: Define column types and validate data on insert/update
+- **Database Constraints**: UNIQUE, CHECK, and FOREIGN KEY constraints with referential integrity
 - **Indexing Support**: Create indexes on columns for O(1) lookup performance
+- **Persistence**: Save/load database state with optional auto-save
+- **Write-Ahead Logging (WAL)**: Transaction log for crash recovery and durability
 - **Type-Safe**: Full TypeScript support with strict typing
 - **Simple API**: Easy-to-use CRUD operations
 - **Zero Dependencies**: No external runtime dependencies
-- **Well Tested**: Comprehensive test suite with 100% coverage
+- **Well Tested**: Comprehensive test suite with 170+ tests
 
 ## Installation
 
@@ -32,8 +35,10 @@ The CLI provides a REPL-style interface with:
 - All database operations (create, insert, select, update, delete)
 - Index management (create, drop, list)
 - Schema definition, validation, and listing
+- Constraint management (UNIQUE, CHECK, FOREIGN KEY)
 - Persistence (save/load/auto-save)
 - Write-Ahead Logging (WAL) with recovery, checkpoints, compaction, and statistics
+- Advanced query features (operators, sorting, pagination, projections)
 - Pretty-printed table output
 - List operations for tables, schemas, and indexes
 
@@ -288,6 +293,144 @@ db.insert('flexible', { foo: 'bar', baz: 123 });
 db.insert('flexible', { completely: 'different', structure: true });
 ```
 
+## Constraints
+
+Simple DB supports database constraints to enforce data integrity rules. Constraints work seamlessly with schemas, indexes, persistence, and WAL.
+
+### Constraint Types
+
+#### UNIQUE Constraints
+
+Enforce uniqueness on single or multiple columns:
+
+```typescript
+import { ConstraintType, UniqueConstraint } from 'simple-db';
+
+// Single column unique constraint
+const emailConstraint: UniqueConstraint = {
+  name: 'uk_user_email',
+  type: ConstraintType.UNIQUE,
+  tableName: 'users',
+  columns: ['email'],
+};
+await db.addConstraint(emailConstraint);
+
+// Composite unique constraint (multiple columns)
+const nameDepConstraint: UniqueConstraint = {
+  name: 'uk_user_name_dept',
+  type: ConstraintType.UNIQUE,
+  tableName: 'users',
+  columns: ['name', 'department'],
+};
+await db.addConstraint(nameDepConstraint);
+
+// This will now fail
+await db.insert('users', { id: 2, name: 'Alice', email: 'alice@example.com' });
+// Error: Unique constraint 'uk_user_email' violated
+```
+
+**Note:** UNIQUE constraints automatically create indexes on the specified columns for optimal performance.
+
+#### CHECK Constraints
+
+Validate data using custom predicates:
+
+```typescript
+import { CheckConstraint } from 'simple-db';
+
+const ageConstraint: CheckConstraint = {
+  name: 'ck_age_positive',
+  type: ConstraintType.CHECK,
+  tableName: 'users',
+  check: (row) => row.age === undefined || row.age > 0,
+  checkExpression: 'age > 0', // Optional: for documentation/display
+};
+await db.addConstraint(ageConstraint);
+
+// This will fail
+await db.insert('users', { id: 3, name: 'Charlie', age: -5 });
+// Error: Check constraint 'ck_age_positive' violated
+```
+
+**Note:** CHECK constraints cannot be serialized to disk (functions can't be persisted). You must re-add CHECK constraints after loading a database.
+
+#### FOREIGN KEY Constraints
+
+Enforce referential integrity between tables:
+
+```typescript
+import { ForeignKeyConstraint, ForeignKeyAction } from 'simple-db';
+
+// Create parent and child tables
+await db.createTable('users');
+await db.createTable('posts');
+
+// Add foreign key constraint
+const fkConstraint: ForeignKeyConstraint = {
+  name: 'fk_post_author',
+  type: ConstraintType.FOREIGN_KEY,
+  tableName: 'posts',
+  columns: ['author_id'],
+  referencedTable: 'users',
+  referencedColumns: ['id'],
+  onDelete: ForeignKeyAction.CASCADE, // Optional: default is RESTRICT
+};
+await db.addConstraint(fkConstraint);
+
+// Insert data
+await db.insert('users', { id: 1, name: 'Alice' });
+await db.insert('posts', { id: 1, title: 'Hello', author_id: 1 }); // ✓ Success
+
+// This will fail - author doesn't exist
+await db.insert('posts', { id: 2, title: 'World', author_id: 999 });
+// Error: Foreign key constraint 'fk_post_author' violated
+```
+
+### Foreign Key Actions
+
+Control what happens when a referenced row is deleted:
+
+```typescript
+// RESTRICT (default) - Prevent deletion if references exist
+onDelete: ForeignKeyAction.RESTRICT
+
+// CASCADE - Automatically delete dependent rows
+onDelete: ForeignKeyAction.CASCADE
+
+// SET_NULL - Set foreign key columns to null
+onDelete: ForeignKeyAction.SET_NULL
+```
+
+### Constraint Management
+
+```typescript
+// Add a constraint
+await db.addConstraint(constraint);
+
+// List constraints for a table
+const constraints = db.listConstraints('users');
+
+// Get a specific constraint
+const constraint = db.getConstraint('users', 'uk_user_email');
+
+// Drop a constraint
+await db.dropConstraint('users', 'uk_user_email');
+```
+
+### Constraint Validation
+
+Constraints are automatically validated during data operations:
+
+- **Insert**: All constraints checked before inserting
+- **Update**: Constraints validated for changed columns
+- **Delete**: Foreign key constraints checked (RESTRICT/CASCADE/SET_NULL)
+
+### Persistence and WAL
+
+- UNIQUE and FOREIGN KEY constraints are saved/loaded with the database
+- CHECK constraints must be re-added after loading (functions can't be serialized)
+- All constraint operations are logged in the WAL for crash recovery
+
 ## Indexing
 
 Indexes dramatically improve query performance by enabling O(1) lookups instead of O(n) table scans. Indexes are automatically maintained when data is inserted, updated, or deleted.
@@ -428,9 +571,9 @@ MIT License - see the [LICENSE](LICENSE) file for details.
 
 ## Limitations
 
-- **In-Memory Only**: Data is not persisted between application restarts
 - **Single Process**: Not suitable for distributed or multi-process applications
-- **No Transactions**: Operations are not atomic across multiple tables
-- **No Range Queries on Indexes**: Indexes only support exact-match lookups (equality), not range queries (>, <, BETWEEN)
+- **No ACID Transactions**: Operations are not atomic across multiple tables (though WAL provides durability)
+- **CHECK Constraint Persistence**: CHECK constraints (which use functions) cannot be serialized and must be re-added after loading
+- **In-Memory Primary Storage**: While persistence and WAL are supported, active data resides in memory
 
-For production applications requiring persistence, transactions, or advanced query capabilities, consider using a proper database system like PostgreSQL, MySQL, or SQLite.
+For production applications requiring multi-process coordination, distributed transactions, or very large datasets, consider using a proper database system like PostgreSQL, MySQL, or SQLite.

@@ -94,6 +94,50 @@ export interface ColumnDefinition {
 
 export type Schema = Record<string, ColumnDefinition>;
 
+// Constraint types
+export enum ConstraintType {
+  UNIQUE = 'UNIQUE',
+  CHECK = 'CHECK',
+  FOREIGN_KEY = 'FOREIGN_KEY',
+}
+
+export interface BaseConstraint {
+  name: string;
+  type: ConstraintType;
+  tableName: string;
+}
+
+export interface UniqueConstraint extends BaseConstraint {
+  type: ConstraintType.UNIQUE;
+  columns: string[];
+}
+
+export interface CheckConstraint extends BaseConstraint {
+  type: ConstraintType.CHECK;
+  check: (row: Row) => boolean;
+  checkExpression?: string; // Optional string representation for serialization
+}
+
+export enum ForeignKeyAction {
+  RESTRICT = 'RESTRICT', // Prevent deletion (default)
+  CASCADE = 'CASCADE', // Delete dependent rows
+  SET_NULL = 'SET_NULL', // Set foreign key to null
+}
+
+export interface ForeignKeyConstraint extends BaseConstraint {
+  type: ConstraintType.FOREIGN_KEY;
+  columns: string[];
+  referencedTable: string;
+  referencedColumns: string[];
+  onDelete?: ForeignKeyAction;
+  onUpdate?: ForeignKeyAction;
+}
+
+export type Constraint =
+  | UniqueConstraint
+  | CheckConstraint
+  | ForeignKeyConstraint;
+
 export interface SimpleDBOptions {
   dataFilePath?: string;
 }
@@ -287,6 +331,8 @@ export class SimpleDB {
   private indexes: Map<string, Map<string, Map<any, Set<number>>>> = new Map();
   // Schema storage: tableName -> Schema
   private schemas: Map<string, Schema> = new Map();
+  // Constraint storage: tableName -> Constraint[]
+  private constraints: Map<string, Constraint[]> = new Map();
   // Auto-save state
   private autoSaveInterval?: NodeJS.Timeout | undefined;
   private autoSaveFilepath?: string | undefined;
@@ -336,6 +382,7 @@ export class SimpleDB {
 
     this.data.set(tableName, []);
     this.indexes.set(tableName, new Map());
+    this.constraints.set(tableName, []);
     if (schema) {
       this.schemas.set(tableName, schema);
     }
@@ -443,6 +490,235 @@ export class SimpleDB {
     }
   }
 
+  // Validate constraints for a row
+  private validateConstraints(
+    tableName: string,
+    row: Row,
+    isUpdate: boolean = false,
+    oldRow?: Row
+  ): void {
+    const constraints = this.constraints.get(tableName) || [];
+
+    for (const constraint of constraints) {
+      switch (constraint.type) {
+        case ConstraintType.UNIQUE:
+          this.validateUniqueConstraint(
+            tableName,
+            constraint as UniqueConstraint,
+            row,
+            isUpdate,
+            oldRow
+          );
+          break;
+
+        case ConstraintType.CHECK:
+          this.validateCheckConstraint(constraint as CheckConstraint, row);
+          break;
+
+        case ConstraintType.FOREIGN_KEY:
+          this.validateForeignKeyConstraint(
+            constraint as ForeignKeyConstraint,
+            row
+          );
+          break;
+      }
+    }
+  }
+
+  // Validate unique constraint
+  private validateUniqueConstraint(
+    tableName: string,
+    constraint: UniqueConstraint,
+    row: Row,
+    isUpdate: boolean,
+    oldRow?: Row
+  ): void {
+    const table = this.data.get(tableName)!;
+    const values = constraint.columns.map((col) => row[col]);
+
+    // If update, check if values actually changed
+    if (isUpdate && oldRow) {
+      const oldValues = constraint.columns.map((col) => oldRow[col]);
+      const valuesChanged = values.some(
+        (val, idx) => val !== oldValues[idx]
+      );
+      if (!valuesChanged) {
+        // Values didn't change, no need to check uniqueness
+        return;
+      }
+    }
+
+    // Check for existing row with same values
+    const exists = table.some((existingRow) => {
+      // Skip the row being updated
+      if (isUpdate && oldRow && existingRow === oldRow) {
+        return false;
+      }
+
+      return constraint.columns.every(
+        (col) => existingRow[col] === row[col]
+      );
+    });
+
+    if (exists) {
+      const columnList = constraint.columns.join(', ');
+      const valueList = values.map((v) => String(v)).join(', ');
+      throw new Error(
+        `Unique constraint '${constraint.name}' violated: (${columnList}) = (${valueList}) already exists in table ${tableName}`
+      );
+    }
+  }
+
+  // Validate check constraint
+  private validateCheckConstraint(
+    constraint: CheckConstraint,
+    row: Row
+  ): void {
+    if (!constraint.check(row)) {
+      throw new Error(
+        `Check constraint '${constraint.name}' violated${constraint.checkExpression ? `: ${constraint.checkExpression}` : ''}`
+      );
+    }
+  }
+
+  // Validate foreign key constraint
+  private validateForeignKeyConstraint(
+    constraint: ForeignKeyConstraint,
+    row: Row
+  ): void {
+    const referencedTable = this.data.get(constraint.referencedTable);
+    if (!referencedTable) {
+      throw new Error(
+        `Referenced table '${constraint.referencedTable}' does not exist`
+      );
+    }
+
+    // Get foreign key values from row
+    const fkValues = constraint.columns.map((col) => row[col]);
+
+    // Check if all FK values are null (null is allowed for FK)
+    const allNull = fkValues.every((val) => val === null);
+    if (allNull) {
+      return; // Null foreign keys are allowed
+    }
+
+    // Find matching row in referenced table
+    const exists = referencedTable.some((refRow) =>
+      constraint.referencedColumns.every(
+        (refCol, idx) => refRow[refCol] === fkValues[idx]
+      )
+    );
+
+    if (!exists) {
+      const columnList = constraint.columns.join(', ');
+      const refColumnList = constraint.referencedColumns.join(', ');
+      const valueList = fkValues.map((v) => String(v)).join(', ');
+      throw new Error(
+        `Foreign key constraint '${constraint.name}' violated: (${columnList}) = (${valueList}) does not exist in ${constraint.referencedTable}(${refColumnList})`
+      );
+    }
+  }
+
+  // Check if a row deletion would violate foreign key constraints
+  private checkForeignKeyViolationsOnDelete(
+    tableName: string,
+    row: Row
+  ): ForeignKeyConstraint[] {
+    const violations: ForeignKeyConstraint[] = [];
+
+    // Check all tables for foreign keys referencing this table
+    for (const [otherTable, constraints] of this.constraints.entries()) {
+      for (const constraint of constraints) {
+        if (
+          constraint.type === ConstraintType.FOREIGN_KEY &&
+          (constraint as ForeignKeyConstraint).referencedTable === tableName
+        ) {
+          const fkConstraint = constraint as ForeignKeyConstraint;
+          const otherTableData = this.data.get(otherTable)!;
+
+          // Check if any row in other table references this row
+          const hasReference = otherTableData.some((otherRow) =>
+            fkConstraint.columns.every((col, idx) => {
+              const refCol = fkConstraint.referencedColumns[idx];
+              return otherRow[col] === row[refCol];
+            })
+          );
+
+          if (hasReference) {
+            violations.push(fkConstraint);
+          }
+        }
+      }
+    }
+
+    return violations;
+  }
+
+  // Handle foreign key actions on delete
+  private async handleForeignKeyOnDelete(
+    tableName: string,
+    row: Row
+  ): Promise<void> {
+    // Find all foreign keys that reference this table
+    for (const [otherTable, constraints] of this.constraints.entries()) {
+      for (const constraint of constraints) {
+        if (
+          constraint.type === ConstraintType.FOREIGN_KEY &&
+          (constraint as ForeignKeyConstraint).referencedTable === tableName
+        ) {
+          const fkConstraint = constraint as ForeignKeyConstraint;
+          const action =
+            fkConstraint.onDelete || ForeignKeyAction.RESTRICT;
+
+          switch (action) {
+            case ForeignKeyAction.RESTRICT: {
+              // Already checked in checkForeignKeyViolationsOnDelete
+              break;
+            }
+
+            case ForeignKeyAction.CASCADE: {
+              // Delete dependent rows
+              const otherTableData = this.data.get(otherTable)!;
+              const rowsToDelete = otherTableData.filter((otherRow) =>
+                fkConstraint.columns.every((col, idx) => {
+                  const refCol = fkConstraint.referencedColumns[idx];
+                  return otherRow[col] === row[refCol];
+                })
+              );
+
+              for (const rowToDelete of rowsToDelete) {
+                await this.delete(
+                  otherTable,
+                  (r) => r === rowToDelete
+                );
+              }
+              break;
+            }
+
+            case ForeignKeyAction.SET_NULL: {
+              // Set foreign key columns to null
+              const updates: Partial<Row> = {};
+              fkConstraint.columns.forEach((col) => {
+                updates[col] = null;
+              });
+
+              await this.update(
+                otherTable,
+                (otherRow) =>
+                  fkConstraint.columns.every((col, idx) => {
+                    const refCol = fkConstraint.referencedColumns[idx];
+                    return otherRow[col] === row[refCol];
+                  }),
+                updates
+              );
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+
   // Insert a row into a table
   async insert(tableName: string, row: Row): Promise<void> {
     const table = this.data.get(tableName);
@@ -462,6 +738,9 @@ export class SimpleDB {
         );
       }
     }
+
+    // Validate constraints
+    this.validateConstraints(tableName, validatedRow, false);
 
     // Log the operation before applying
     if (this.transactionLog?.isActive()) {
@@ -600,6 +879,27 @@ export class SimpleDB {
       throw new Error(`Table ${tableName} does not exist`);
     }
 
+    // Check foreign key constraints for rows to be deleted
+    const rowsToDelete = table.filter(condition);
+    for (const row of rowsToDelete) {
+      const violations = this.checkForeignKeyViolationsOnDelete(tableName, row);
+
+      // Only throw error for RESTRICT actions
+      const restrictViolations = violations.filter(
+        (fk) => (fk.onDelete || ForeignKeyAction.RESTRICT) === ForeignKeyAction.RESTRICT
+      );
+
+      if (restrictViolations.length > 0) {
+        const constraintNames = restrictViolations.map((fk) => fk.name).join(', ');
+        throw new Error(
+          `Cannot delete row from '${tableName}': foreign key constraint(s) ${constraintNames} would be violated`
+        );
+      }
+
+      // Handle CASCADE and SET_NULL actions
+      await this.handleForeignKeyOnDelete(tableName, row);
+    }
+
     // Log deletions before applying
     if (this.transactionLog?.isActive()) {
       for (let i = 0; i < table.length; i++) {
@@ -657,6 +957,15 @@ export class SimpleDB {
         throw new Error(
           `Primary key violation: Row with id=${validatedUpdates.id} already exists in table ${tableName}`
         );
+      }
+    }
+
+    // Validate constraints for each row that will be updated
+    for (let i = 0; i < table.length; i++) {
+      if (condition(table[i])) {
+        const oldRow = { ...table[i] };
+        const newRow = { ...oldRow, ...validatedUpdates };
+        this.validateConstraints(tableName, newRow, true, oldRow);
       }
     }
 
@@ -853,6 +1162,182 @@ export class SimpleDB {
     this.data.delete(tableName);
     this.indexes.delete(tableName);
     this.schemas.delete(tableName);
+    this.constraints.delete(tableName);
+  }
+
+  // ===== CONSTRAINT MANAGEMENT METHODS =====
+
+  /**
+   * Add a constraint to a table
+   * @param constraint The constraint to add
+   */
+  async addConstraint(constraint: Constraint): Promise<void> {
+    const table = this.data.get(constraint.tableName);
+    if (!table) {
+      throw new Error(`Table ${constraint.tableName} does not exist`);
+    }
+
+    // Check if constraint with same name already exists
+    const existingConstraints = this.constraints.get(constraint.tableName) || [];
+    if (existingConstraints.some((c) => c.name === constraint.name)) {
+      throw new Error(
+        `Constraint '${constraint.name}' already exists on table ${constraint.tableName}`
+      );
+    }
+
+    // For unique constraints, create an index automatically
+    if (constraint.type === ConstraintType.UNIQUE) {
+      const uniqueConstraint = constraint as UniqueConstraint;
+      for (const column of uniqueConstraint.columns) {
+        const tableIndexes = this.indexes.get(constraint.tableName)!;
+        if (!tableIndexes.has(column)) {
+          await this.createIndex(constraint.tableName, column);
+        }
+      }
+    }
+
+    // For foreign key constraints, validate that referenced table and columns exist
+    if (constraint.type === ConstraintType.FOREIGN_KEY) {
+      const fkConstraint = constraint as ForeignKeyConstraint;
+      const refTable = this.data.get(fkConstraint.referencedTable);
+      if (!refTable) {
+        throw new Error(
+          `Referenced table '${fkConstraint.referencedTable}' does not exist`
+        );
+      }
+
+      // Validate that referenced columns exist in referenced table
+      if (refTable.length > 0) {
+        const firstRow = refTable[0];
+        for (const refCol of fkConstraint.referencedColumns) {
+          if (!(refCol in firstRow)) {
+            throw new Error(
+              `Referenced column '${refCol}' does not exist in table '${fkConstraint.referencedTable}'`
+            );
+          }
+        }
+      }
+    }
+
+    // Validate existing data against the new constraint
+    for (const row of table) {
+      switch (constraint.type) {
+        case ConstraintType.CHECK:
+          this.validateCheckConstraint(constraint as CheckConstraint, row);
+          break;
+
+        case ConstraintType.FOREIGN_KEY:
+          this.validateForeignKeyConstraint(
+            constraint as ForeignKeyConstraint,
+            row
+          );
+          break;
+
+        case ConstraintType.UNIQUE:
+          // Uniqueness will be validated as we check each row
+          break;
+      }
+    }
+
+    // For unique constraints, validate uniqueness of existing data
+    if (constraint.type === ConstraintType.UNIQUE) {
+      const uniqueConstraint = constraint as UniqueConstraint;
+      const seen = new Set<string>();
+
+      for (const row of table) {
+        const values = uniqueConstraint.columns.map((col) => row[col]);
+        const key = JSON.stringify(values);
+
+        if (seen.has(key)) {
+          const columnList = uniqueConstraint.columns.join(', ');
+          const valueList = values.map((v) => String(v)).join(', ');
+          throw new Error(
+            `Cannot add unique constraint '${constraint.name}': duplicate values exist (${columnList}) = (${valueList})`
+          );
+        }
+
+        seen.add(key);
+      }
+    }
+
+    // Log the operation
+    if (this.transactionLog?.isActive()) {
+      await this.transactionLog.append({
+        type: LogEntryType.ADD_CONSTRAINT,
+        constraint: this.serializeConstraint(constraint),
+      } as any);
+    }
+
+    // Add constraint
+    existingConstraints.push(constraint);
+    this.constraints.set(constraint.tableName, existingConstraints);
+  }
+
+  /**
+   * Drop a constraint from a table
+   * @param tableName The table name
+   * @param constraintName The constraint name
+   */
+  async dropConstraint(
+    tableName: string,
+    constraintName: string
+  ): Promise<void> {
+    const table = this.data.get(tableName);
+    if (!table) {
+      throw new Error(`Table ${tableName} does not exist`);
+    }
+
+    const existingConstraints = this.constraints.get(tableName) || [];
+    const constraintIndex = existingConstraints.findIndex(
+      (c) => c.name === constraintName
+    );
+
+    if (constraintIndex === -1) {
+      throw new Error(
+        `Constraint '${constraintName}' does not exist on table ${tableName}`
+      );
+    }
+
+    // Log the operation
+    if (this.transactionLog?.isActive()) {
+      await this.transactionLog.append({
+        type: LogEntryType.DROP_CONSTRAINT,
+        tableName,
+        constraintName,
+      } as any);
+    }
+
+    // Remove constraint
+    existingConstraints.splice(constraintIndex, 1);
+    this.constraints.set(tableName, existingConstraints);
+  }
+
+  /**
+   * List all constraints for a table
+   * @param tableName The table name
+   * @returns Array of constraints
+   */
+  listConstraints(tableName: string): Constraint[] {
+    const table = this.data.get(tableName);
+    if (!table) {
+      throw new Error(`Table ${tableName} does not exist`);
+    }
+
+    return [...(this.constraints.get(tableName) || [])];
+  }
+
+  /**
+   * Get a specific constraint by name
+   * @param tableName The table name
+   * @param constraintName The constraint name
+   * @returns The constraint or undefined
+   */
+  getConstraint(
+    tableName: string,
+    constraintName: string
+  ): Constraint | undefined {
+    const constraints = this.constraints.get(tableName) || [];
+    return constraints.find((c) => c.name === constraintName);
   }
 
   // ===== PERSISTENCE METHODS =====
@@ -879,6 +1364,12 @@ export class SimpleDB {
         ([tableName, tableIndexes]) => ({
           name: tableName,
           columns: Array.from(tableIndexes.keys()),
+        })
+      ),
+      constraints: Array.from(this.constraints.entries()).map(
+        ([tableName, constraints]) => ({
+          name: tableName,
+          constraints: constraints.map((c) => this.serializeConstraint(c)),
         })
       ),
     };
@@ -929,6 +1420,7 @@ export class SimpleDB {
       this.data.clear();
       this.indexes.clear();
       this.schemas.clear();
+      this.constraints.clear();
 
       // Restore schemas first
       if (data.schemas) {
@@ -953,6 +1445,28 @@ export class SimpleDB {
         for (const { name, columns } of data.indexes) {
           for (const columnName of columns) {
             this.createIndex(name, columnName);
+          }
+        }
+      }
+
+      // Restore constraints
+      if (data.constraints) {
+        for (const { name, constraints } of data.constraints) {
+          const deserializedConstraints = [];
+          for (const serializedConstraint of constraints) {
+            try {
+              deserializedConstraints.push(
+                this.deserializeConstraint(serializedConstraint)
+              );
+            } catch (error) {
+              // Skip CHECK constraints that can't be deserialized
+              console.warn(
+                `Warning: Could not restore constraint '${serializedConstraint.name}': ${(error as Error).message}`
+              );
+            }
+          }
+          if (deserializedConstraints.length > 0) {
+            this.constraints.set(name, deserializedConstraints);
           }
         }
       }
@@ -1061,6 +1575,75 @@ export class SimpleDB {
     return deserialized;
   }
 
+  private serializeConstraint(constraint: Constraint): any {
+    const serialized: any = {
+      name: constraint.name,
+      type: constraint.type,
+      tableName: constraint.tableName,
+    };
+
+    switch (constraint.type) {
+      case ConstraintType.UNIQUE:
+        serialized.columns = (constraint as UniqueConstraint).columns;
+        break;
+
+      case ConstraintType.CHECK:
+        const checkConstraint = constraint as CheckConstraint;
+        serialized.checkExpression = checkConstraint.checkExpression;
+        // Note: The check function cannot be serialized, must be recreated
+        break;
+
+      case ConstraintType.FOREIGN_KEY:
+        const fkConstraint = constraint as ForeignKeyConstraint;
+        serialized.columns = fkConstraint.columns;
+        serialized.referencedTable = fkConstraint.referencedTable;
+        serialized.referencedColumns = fkConstraint.referencedColumns;
+        serialized.onDelete = fkConstraint.onDelete;
+        serialized.onUpdate = fkConstraint.onUpdate;
+        break;
+    }
+
+    return serialized;
+  }
+
+  private deserializeConstraint(serialized: any): Constraint {
+    const base = {
+      name: serialized.name,
+      type: serialized.type,
+      tableName: serialized.tableName,
+    };
+
+    switch (serialized.type) {
+      case ConstraintType.UNIQUE:
+        return {
+          ...base,
+          type: ConstraintType.UNIQUE,
+          columns: serialized.columns,
+        } as UniqueConstraint;
+
+      case ConstraintType.CHECK:
+        // Note: Check functions cannot be serialized/deserialized automatically
+        // They must be recreated by the application
+        throw new Error(
+          `Cannot deserialize CHECK constraint '${serialized.name}': check function must be recreated manually`
+        );
+
+      case ConstraintType.FOREIGN_KEY:
+        return {
+          ...base,
+          type: ConstraintType.FOREIGN_KEY,
+          columns: serialized.columns,
+          referencedTable: serialized.referencedTable,
+          referencedColumns: serialized.referencedColumns,
+          onDelete: serialized.onDelete,
+          onUpdate: serialized.onUpdate,
+        } as ForeignKeyConstraint;
+
+      default:
+        throw new Error(`Unknown constraint type: ${serialized.type}`);
+    }
+  }
+
   // ===== TRANSACTION LOG METHODS =====
 
   /**
@@ -1144,6 +1727,7 @@ export class SimpleDB {
       this.data.clear();
       this.indexes.clear();
       this.schemas.clear();
+      this.constraints.clear();
 
       for (const entry of entries) {
         await this.replayLogEntry(entry);
@@ -1277,6 +1861,24 @@ export class SimpleDB {
           const tableIndexes = this.indexes.get(entry.tableName);
           if (tableIndexes) {
             tableIndexes.delete(entry.columnName);
+          }
+          break;
+        }
+
+        case LogEntryType.ADD_CONSTRAINT: {
+          const constraint = this.deserializeConstraint(entry.constraint);
+          const constraints = this.constraints.get(constraint.tableName) || [];
+          constraints.push(constraint);
+          this.constraints.set(constraint.tableName, constraints);
+          break;
+        }
+
+        case LogEntryType.DROP_CONSTRAINT: {
+          const constraints = this.constraints.get(entry.tableName) || [];
+          const index = constraints.findIndex((c) => c.name === entry.constraintName);
+          if (index !== -1) {
+            constraints.splice(index, 1);
+            this.constraints.set(entry.tableName, constraints);
           }
           break;
         }

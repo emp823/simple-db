@@ -12,6 +12,8 @@ export enum LogEntryType {
   DROP_TABLE = 'DROP_TABLE',
   CREATE_INDEX = 'CREATE_INDEX',
   DROP_INDEX = 'DROP_INDEX',
+  ADD_CONSTRAINT = 'ADD_CONSTRAINT',
+  DROP_CONSTRAINT = 'DROP_CONSTRAINT',
   CHECKPOINT = 'CHECKPOINT',
   BEGIN_TRANSACTION = 'BEGIN_TRANSACTION',
   COMMIT_TRANSACTION = 'COMMIT_TRANSACTION',
@@ -68,6 +70,17 @@ export interface DropIndexLogEntry extends BaseLogEntry {
   columnName: string;
 }
 
+export interface AddConstraintLogEntry extends BaseLogEntry {
+  type: LogEntryType.ADD_CONSTRAINT;
+  constraint: any; // Serialized constraint
+}
+
+export interface DropConstraintLogEntry extends BaseLogEntry {
+  type: LogEntryType.DROP_CONSTRAINT;
+  tableName: string;
+  constraintName: string;
+}
+
 export interface CheckpointLogEntry extends BaseLogEntry {
   type: LogEntryType.CHECKPOINT;
   snapshotPath: string;
@@ -96,6 +109,8 @@ export type LogEntry =
   | DropTableLogEntry
   | CreateIndexLogEntry
   | DropIndexLogEntry
+  | AddConstraintLogEntry
+  | DropConstraintLogEntry
   | CheckpointLogEntry
   | BeginTransactionLogEntry
   | CommitTransactionLogEntry

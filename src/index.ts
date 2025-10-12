@@ -4,6 +4,13 @@ export {
   ColumnType,
   ColumnDefinition,
   Schema,
+  ConstraintType,
+  ForeignKeyAction,
+  BaseConstraint,
+  UniqueConstraint,
+  CheckConstraint,
+  ForeignKeyConstraint,
+  Constraint,
 } from './database';
 
 export {
@@ -18,6 +25,8 @@ export {
   DropTableLogEntry,
   CreateIndexLogEntry,
   DropIndexLogEntry,
+  AddConstraintLogEntry,
+  DropConstraintLogEntry,
   CheckpointLogEntry,
   BeginTransactionLogEntry,
   CommitTransactionLogEntry,

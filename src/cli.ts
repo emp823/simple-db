@@ -1,5 +1,15 @@
 import * as readline from 'readline';
-import { SimpleDB, ColumnType, WhereQuery, SelectOptions } from './database';
+import {
+  SimpleDB,
+  ColumnType,
+  WhereQuery,
+  SelectOptions,
+  ConstraintType,
+  UniqueConstraint,
+  CheckConstraint,
+  ForeignKeyConstraint,
+  ForeignKeyAction,
+} from './database';
 
 export class SimpleDBCLI {
   private db: SimpleDB | null = null;
@@ -182,6 +192,10 @@ ${this.colors.reset}`);
 
       case 'wal':
         await this.handleWAL(parts.slice(1));
+        break;
+
+      case 'constraint':
+        await this.handleConstraint(parts.slice(1), input);
         break;
 
       default:
@@ -823,6 +837,204 @@ ${this.colors.reset}`);
     }
   }
 
+  private async handleConstraint(args: string[], _fullInput: string): Promise<void> {
+    if (args.length < 1) {
+      this.error('Usage: constraint add|drop|list <args>');
+      return;
+    }
+
+    const subcommand = args[0];
+
+    switch (subcommand) {
+      case 'add': {
+        // Usage: constraint add <table> unique <name> <columns>
+        // Usage: constraint add <table> check <name> <expression>
+        // Usage: constraint add <table> fk <name> <columns> references <ref_table> <ref_columns> [on delete cascade|restrict|set_null]
+        if (args.length < 4) {
+          this.error('Usage: constraint add <table> <type> <name> <args>');
+          this.info('Types: unique, check, fk (foreign key)');
+          return;
+        }
+
+        const tableName = args[1];
+        const constraintType = args[2];
+        const constraintName = args[3];
+
+        try {
+          if (constraintType === 'unique') {
+            // Parse columns: constraint add users unique uk_email email
+            // or: constraint add users unique uk_name_email ["name","email"]
+            if (args.length < 5) {
+              this.error('Usage: constraint add <table> unique <name> <column> or ["col1","col2",...]');
+              return;
+            }
+
+            let columns: string[];
+            const columnsArg = args.slice(4).join(' ');
+
+            if (columnsArg.startsWith('[')) {
+              // Parse JSON array
+              columns = JSON.parse(columnsArg);
+            } else {
+              // Single column
+              columns = [args[4]];
+            }
+
+            const constraint: UniqueConstraint = {
+              name: constraintName,
+              type: ConstraintType.UNIQUE,
+              tableName,
+              columns,
+            };
+
+            await this.db!.addConstraint(constraint);
+            this.success(`Unique constraint '${constraintName}' added to '${tableName}'`);
+          } else if (constraintType === 'check') {
+            // Parse check expression
+            // Note: For CLI, we'll expect the expression as a string that can be eval'd
+            this.error('CHECK constraints cannot be added via CLI (function serialization not supported)');
+            this.info('Use the programmatic API to add CHECK constraints');
+          } else if (constraintType === 'fk') {
+            // Parse foreign key: constraint add orders fk fk_user_id ["user_id"] references users ["id"]
+            const referencesIndex = args.indexOf('references');
+            if (referencesIndex === -1) {
+              this.error('Usage: constraint add <table> fk <name> <columns> references <ref_table> <ref_columns>');
+              return;
+            }
+
+            const columnsArg = args.slice(4, referencesIndex).join(' ');
+            const refTable = args[referencesIndex + 1];
+            const refColumnsArg = args.slice(referencesIndex + 2).join(' ');
+
+            let columns: string[];
+            let refColumns: string[];
+
+            // Parse columns
+            if (columnsArg.startsWith('[')) {
+              columns = JSON.parse(columnsArg);
+            } else {
+              columns = [columnsArg];
+            }
+
+            // Parse referenced columns
+            if (refColumnsArg.startsWith('[')) {
+              const onDeleteIndex = args.indexOf('on');
+              if (onDeleteIndex !== -1) {
+                const refColStr = args.slice(referencesIndex + 2, onDeleteIndex).join(' ');
+                refColumns = JSON.parse(refColStr);
+              } else {
+                refColumns = JSON.parse(refColumnsArg);
+              }
+            } else {
+              refColumns = [refTable ? args[referencesIndex + 2] : refColumnsArg];
+            }
+
+            // Parse ON DELETE action
+            let onDelete = ForeignKeyAction.RESTRICT;
+            const onIndex = args.indexOf('on');
+            if (onIndex !== -1 && args[onIndex + 1] === 'delete') {
+              const action = args[onIndex + 2]?.toUpperCase();
+              if (action === 'CASCADE') {
+                onDelete = ForeignKeyAction.CASCADE;
+              } else if (action === 'SET_NULL') {
+                onDelete = ForeignKeyAction.SET_NULL;
+              }
+            }
+
+            const constraint: ForeignKeyConstraint = {
+              name: constraintName,
+              type: ConstraintType.FOREIGN_KEY,
+              tableName,
+              columns,
+              referencedTable: refTable,
+              referencedColumns: refColumns,
+              onDelete,
+            };
+
+            await this.db!.addConstraint(constraint);
+            this.success(`Foreign key constraint '${constraintName}' added to '${tableName}'`);
+          } else {
+            this.error(`Unknown constraint type: ${constraintType}`);
+            this.info('Supported types: unique, fk');
+          }
+        } catch (err) {
+          this.error((err as Error).message);
+        }
+        break;
+      }
+
+      case 'drop': {
+        // Usage: constraint drop <table> <name>
+        if (args.length < 3) {
+          this.error('Usage: constraint drop <table> <name>');
+          return;
+        }
+
+        const tableName = args[1];
+        const constraintName = args[2];
+
+        try {
+          await this.db!.dropConstraint(tableName, constraintName);
+          this.success(`Constraint '${constraintName}' dropped from '${tableName}'`);
+        } catch (err) {
+          this.error((err as Error).message);
+        }
+        break;
+      }
+
+      case 'list': {
+        // Usage: constraint list <table>
+        if (args.length < 2) {
+          this.error('Usage: constraint list <table>');
+          return;
+        }
+
+        const tableName = args[1];
+
+        try {
+          const constraints = this.db!.listConstraints(tableName);
+
+          if (constraints.length === 0) {
+            this.info(`No constraints defined for table '${tableName}'`);
+            return;
+          }
+
+          console.log(`\n${this.highlight(`Constraints for '${tableName}':`)}`);
+          constraints.forEach((constraint) => {
+            let description = '';
+            switch (constraint.type) {
+              case ConstraintType.UNIQUE:
+                const uc = constraint as UniqueConstraint;
+                description = `UNIQUE (${uc.columns.join(', ')})`;
+                break;
+              case ConstraintType.CHECK:
+                const cc = constraint as CheckConstraint;
+                description = `CHECK ${cc.checkExpression || '(function)'}`;
+                break;
+              case ConstraintType.FOREIGN_KEY:
+                const fk = constraint as ForeignKeyConstraint;
+                description = `FOREIGN KEY (${fk.columns.join(', ')}) REFERENCES ${fk.referencedTable}(${fk.referencedColumns.join(', ')})`;
+                if (fk.onDelete) {
+                  description += ` ON DELETE ${fk.onDelete}`;
+                }
+                break;
+            }
+            console.log(
+              `  ${this.colors.cyan}${constraint.name}${this.colors.reset} ${this.dim(description)}`
+            );
+          });
+          console.log();
+        } catch (err) {
+          this.error((err as Error).message);
+        }
+        break;
+      }
+
+      default:
+        this.error('Usage: constraint add|drop|list');
+    }
+  }
+
   private parseSchema(json: string): any {
     const parsed = JSON.parse(json);
     const schema: any = {};
@@ -969,6 +1181,14 @@ ${this.colors.cyan}Index Management:${this.colors.reset}
 ${this.colors.cyan}Schema:${this.colors.reset}
   define schema <table> <json>    Define table schema
   show schema <table>             Show table schema
+
+${this.colors.cyan}Constraints:${this.colors.reset}
+  constraint add <table> unique <name> <column>           Add unique constraint
+  constraint add <table> unique <name> ["col1","col2"]    Add composite unique
+  constraint add <table> fk <name> <col> references <ref_table> <ref_col>
+                                                          Add foreign key
+  constraint drop <table> <name>                          Drop constraint
+  constraint list <table>                                 List constraints
 
 ${this.colors.cyan}Persistence:${this.colors.reset}
   save <path>                     Save database to file

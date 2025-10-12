@@ -426,22 +426,22 @@ describe('SimpleDB', () => {
   });
 
   describe('index integration tests', () => {
-    it('should handle complex index workflow', () => {
+    it('should handle complex index workflow', async () => {
       // Create table and add data
-      db.createTable('products');
-      db.insert('products', {
+      await db.createTable('products');
+      await db.insert('products', {
         id: 1,
         name: 'Laptop',
         category: 'Electronics',
         price: 1000,
       });
-      db.insert('products', {
+      await db.insert('products', {
         id: 2,
         name: 'Phone',
         category: 'Electronics',
         price: 500,
       });
-      db.insert('products', {
+      await db.insert('products', {
         id: 3,
         name: 'Desk',
         category: 'Furniture',
@@ -449,7 +449,7 @@ describe('SimpleDB', () => {
       });
 
       // Create index on category
-      db.createIndex('products', 'category');
+      await db.createIndex('products', 'category');
 
       // Query using index
       const electronics = db.selectByIndex(
@@ -460,7 +460,7 @@ describe('SimpleDB', () => {
       expect(electronics).toHaveLength(2);
 
       // Insert new row and verify index is updated
-      db.insert('products', {
+      await db.insert('products', {
         id: 4,
         name: 'Tablet',
         category: 'Electronics',
@@ -474,7 +474,7 @@ describe('SimpleDB', () => {
       expect(electronicsAfterInsert).toHaveLength(3);
 
       // Update category and verify index is updated
-      db.update('products', (row: Row) => row.name === 'Tablet', {
+      await db.update('products', (row: Row) => row.name === 'Tablet', {
         category: 'Mobile',
       });
       const electronicsAfterUpdate = db.selectByIndex(
@@ -488,7 +488,7 @@ describe('SimpleDB', () => {
       expect(mobile).toHaveLength(1);
 
       // Delete and verify index is updated
-      db.delete('products', (row: Row) => row.category === 'Electronics');
+      await db.delete('products', (row: Row) => row.category === 'Electronics');
       const electronicsAfterDelete = db.selectByIndex(
         'products',
         'category',
