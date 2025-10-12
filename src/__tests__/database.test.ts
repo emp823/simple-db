@@ -941,6 +941,487 @@ describe('SimpleDB', () => {
     });
   });
 
+  describe('Query Operators', () => {
+    beforeEach(async () => {
+      await db.createTable('products');
+      await db.insert('products', {
+        id: 1,
+        name: 'Laptop',
+        price: 1200,
+        category: 'Electronics',
+        stock: 5,
+      });
+      await db.insert('products', {
+        id: 2,
+        name: 'Mouse',
+        price: 25,
+        category: 'Electronics',
+        stock: 50,
+      });
+      await db.insert('products', {
+        id: 3,
+        name: 'Desk',
+        price: 350,
+        category: 'Furniture',
+        stock: 10,
+      });
+      await db.insert('products', {
+        id: 4,
+        name: 'Chair',
+        price: 150,
+        category: 'Furniture',
+        stock: 20,
+      });
+      await db.insert('products', {
+        id: 5,
+        name: 'Monitor',
+        price: 400,
+        category: 'Electronics',
+        stock: 0,
+      });
+    });
+
+    describe('Comparison operators', () => {
+      it('should filter with $eq (explicit equality)', () => {
+        const results = db.selectWhere('products', { price: { $eq: 25 } });
+        expect(results).toHaveLength(1);
+        expect(results[0].name).toBe('Mouse');
+      });
+
+      it('should filter with implicit equality', () => {
+        const results = db.selectWhere('products', { category: 'Electronics' });
+        expect(results).toHaveLength(3);
+      });
+
+      it('should filter with $ne (not equal)', () => {
+        const results = db.selectWhere('products', {
+          category: { $ne: 'Electronics' },
+        });
+        expect(results).toHaveLength(2);
+        expect(results.every((r) => r.category === 'Furniture')).toBe(true);
+      });
+
+      it('should filter with $gt (greater than)', () => {
+        const results = db.selectWhere('products', { price: { $gt: 300 } });
+        expect(results).toHaveLength(3);
+        expect(results.every((r) => r.price > 300)).toBe(true);
+      });
+
+      it('should filter with $gte (greater than or equal)', () => {
+        const results = db.selectWhere('products', { price: { $gte: 350 } });
+        expect(results).toHaveLength(3);
+        expect(results.every((r) => r.price >= 350)).toBe(true);
+      });
+
+      it('should filter with $lt (less than)', () => {
+        const results = db.selectWhere('products', { price: { $lt: 200 } });
+        expect(results).toHaveLength(2);
+        expect(results.every((r) => r.price < 200)).toBe(true);
+      });
+
+      it('should filter with $lte (less than or equal)', () => {
+        const results = db.selectWhere('products', { stock: { $lte: 10 } });
+        expect(results).toHaveLength(3);
+        expect(results.every((r) => r.stock <= 10)).toBe(true);
+      });
+    });
+
+    describe('Array operators', () => {
+      it('should filter with $in', () => {
+        const results = db.selectWhere('products', {
+          category: { $in: ['Electronics', 'Furniture'] },
+        });
+        expect(results).toHaveLength(5);
+      });
+
+      it('should filter with $in on numbers', () => {
+        const results = db.selectWhere('products', { id: { $in: [1, 3, 5] } });
+        expect(results).toHaveLength(3);
+        expect(results.map((r) => r.id).sort()).toEqual([1, 3, 5]);
+      });
+
+      it('should filter with $nin (not in)', () => {
+        const results = db.selectWhere('products', { id: { $nin: [1, 2, 3] } });
+        expect(results).toHaveLength(2);
+        expect(results.map((r) => r.id).sort()).toEqual([4, 5]);
+      });
+    });
+
+    describe('String operators', () => {
+      it('should filter with $startsWith', () => {
+        const results = db.selectWhere('products', {
+          name: { $startsWith: 'M' },
+        });
+        expect(results).toHaveLength(2);
+        expect(results.every((r) => r.name.startsWith('M'))).toBe(true);
+      });
+
+      it('should filter with $endsWith', () => {
+        const results = db.selectWhere('products', {
+          name: { $endsWith: 'r' },
+        });
+        expect(results).toHaveLength(2);
+        expect(results.map((r) => r.name).sort()).toEqual(['Chair', 'Monitor']);
+      });
+
+      it('should filter with $contains', () => {
+        const results = db.selectWhere('products', {
+          name: { $contains: 'o' },
+        });
+        expect(results).toHaveLength(3);
+      });
+
+      it('should filter with $regex', () => {
+        const results = db.selectWhere('products', {
+          name: { $regex: /^[MC]/ },
+        });
+        expect(results).toHaveLength(3);
+      });
+
+      it('should filter with $regex as string', () => {
+        const results = db.selectWhere('products', { name: { $regex: '^D' } });
+        expect(results).toHaveLength(1);
+        expect(results[0].name).toBe('Desk');
+      });
+    });
+
+    describe('Range operator', () => {
+      it('should filter with $between', () => {
+        const results = db.selectWhere('products', {
+          price: { $between: [100, 400] },
+        });
+        expect(results).toHaveLength(3);
+        expect(results.every((r) => r.price >= 100 && r.price <= 400)).toBe(
+          true
+        );
+      });
+
+      it('should filter with $between on boundaries', () => {
+        const results = db.selectWhere('products', {
+          price: { $between: [25, 25] },
+        });
+        expect(results).toHaveLength(1);
+        expect(results[0].name).toBe('Mouse');
+      });
+    });
+
+    describe('Existence operator', () => {
+      it('should filter with $exists true', async () => {
+        await db.insert('products', { id: 6, name: 'Table' }); // No price field
+        const results = db.selectWhere('products', {
+          price: { $exists: true },
+        });
+        expect(results).toHaveLength(5);
+      });
+
+      it('should filter with $exists false', async () => {
+        await db.insert('products', { id: 6, name: 'Table' }); // No stock field missing? Actually it has all fields from previous inserts
+        const results = db.selectWhere('products', {
+          description: { $exists: false },
+        });
+        expect(results).toHaveLength(6); // All products lack description
+      });
+    });
+
+    describe('Type operator', () => {
+      it('should filter with $type', async () => {
+        const results = db.selectWhere('products', {
+          price: { $type: 'number' },
+        });
+        expect(results).toHaveLength(5);
+      });
+    });
+
+    describe('Logical operators', () => {
+      it('should filter with $and', () => {
+        const results = db.selectWhere('products', {
+          $and: [{ category: 'Electronics' }, { price: { $gte: 400 } }],
+        });
+        expect(results).toHaveLength(2);
+        expect(results.map((r) => r.name).sort()).toEqual([
+          'Laptop',
+          'Monitor',
+        ]);
+      });
+
+      it('should filter with $or', () => {
+        const results = db.selectWhere('products', {
+          $or: [{ price: { $lt: 50 } }, { category: 'Furniture' }],
+        });
+        expect(results).toHaveLength(3);
+      });
+
+      it('should filter with $not', () => {
+        const results = db.selectWhere('products', {
+          $not: { category: 'Electronics' },
+        });
+        expect(results).toHaveLength(2);
+        expect(results.every((r) => r.category === 'Furniture')).toBe(true);
+      });
+
+      it('should filter with complex nested logical operators', () => {
+        const results = db.selectWhere('products', {
+          $and: [
+            {
+              $or: [{ category: 'Electronics' }, { price: { $lt: 200 } }],
+            },
+            { stock: { $gt: 0 } },
+          ],
+        });
+        // Matches: Laptop (Electronics, stock 5), Mouse (Electronics, stock 50), Chair (Furniture, price 150, stock 20)
+        // Does NOT match: Desk (Furniture, price 350 not < 200), Monitor (Electronics but stock 0)
+        expect(results).toHaveLength(3);
+      });
+    });
+
+    describe('Compound queries', () => {
+      it('should filter with multiple field conditions (implicit AND)', () => {
+        const results = db.selectWhere('products', {
+          category: 'Electronics',
+          price: { $lt: 500 },
+        });
+        expect(results).toHaveLength(2);
+        expect(results.map((r) => r.name).sort()).toEqual(['Monitor', 'Mouse']);
+      });
+
+      it('should filter with multiple operators on same field', () => {
+        const results = db.selectWhere('products', {
+          price: { $gte: 100, $lte: 400 },
+        });
+        expect(results).toHaveLength(3);
+      });
+    });
+  });
+
+  describe('selectWithOptions', () => {
+    beforeEach(async () => {
+      await db.createTable('employees');
+      await db.insert('employees', {
+        id: 1,
+        name: 'Alice',
+        age: 30,
+        department: 'Engineering',
+        salary: 90000,
+      });
+      await db.insert('employees', {
+        id: 2,
+        name: 'Bob',
+        age: 25,
+        department: 'Sales',
+        salary: 70000,
+      });
+      await db.insert('employees', {
+        id: 3,
+        name: 'Charlie',
+        age: 35,
+        department: 'Engineering',
+        salary: 95000,
+      });
+      await db.insert('employees', {
+        id: 4,
+        name: 'Diana',
+        age: 28,
+        department: 'Marketing',
+        salary: 75000,
+      });
+      await db.insert('employees', {
+        id: 5,
+        name: 'Eve',
+        age: 32,
+        department: 'Engineering',
+        salary: 92000,
+      });
+    });
+
+    describe('Sorting', () => {
+      it('should sort by single column ascending', () => {
+        const results = db.selectWithOptions('employees', {
+          orderBy: { column: 'age', direction: 'asc' },
+        });
+        expect(results.map((r) => r.age)).toEqual([25, 28, 30, 32, 35]);
+      });
+
+      it('should sort by single column descending', () => {
+        const results = db.selectWithOptions('employees', {
+          orderBy: { column: 'salary', direction: 'desc' },
+        });
+        expect(results.map((r) => r.salary)).toEqual([
+          95000, 92000, 90000, 75000, 70000,
+        ]);
+      });
+
+      it('should sort by multiple columns', () => {
+        const results = db.selectWithOptions('employees', {
+          orderBy: [
+            { column: 'department', direction: 'asc' },
+            { column: 'age', direction: 'desc' },
+          ],
+        });
+        expect(results[0].name).toBe('Charlie'); // Engineering, age 35
+        expect(results[1].name).toBe('Eve'); // Engineering, age 32
+        expect(results[2].name).toBe('Alice'); // Engineering, age 30
+      });
+    });
+
+    describe('Pagination', () => {
+      it('should limit results', () => {
+        const results = db.selectWithOptions('employees', { limit: 2 });
+        expect(results).toHaveLength(2);
+      });
+
+      it('should offset results', () => {
+        const results = db.selectWithOptions('employees', { offset: 2 });
+        expect(results).toHaveLength(3);
+      });
+
+      it('should combine limit and offset', () => {
+        const results = db.selectWithOptions('employees', {
+          orderBy: { column: 'age', direction: 'asc' },
+          limit: 2,
+          offset: 1,
+        });
+        expect(results).toHaveLength(2);
+        expect(results.map((r) => r.age)).toEqual([28, 30]);
+      });
+
+      it('should handle offset beyond result set', () => {
+        const results = db.selectWithOptions('employees', { offset: 10 });
+        expect(results).toHaveLength(0);
+      });
+    });
+
+    describe('Projection', () => {
+      it('should select specific fields', () => {
+        const results = db.selectWithOptions('employees', {
+          select: ['name', 'age'],
+        });
+        expect(results).toHaveLength(5);
+        expect(Object.keys(results[0]).sort()).toEqual(['age', 'name']);
+      });
+
+      it('should handle projection with non-existent fields', () => {
+        const results = db.selectWithOptions('employees', {
+          select: ['name', 'nonexistent'],
+        });
+        expect(results).toHaveLength(5);
+        expect(Object.keys(results[0])).toEqual(['name']);
+      });
+    });
+
+    describe('Combined options', () => {
+      it('should filter, sort, limit, and project', () => {
+        const results = db.selectWithOptions('employees', {
+          where: { department: 'Engineering' },
+          orderBy: { column: 'salary', direction: 'desc' },
+          limit: 2,
+          select: ['name', 'salary'],
+        });
+        expect(results).toHaveLength(2);
+        expect(results[0]).toEqual({ name: 'Charlie', salary: 95000 });
+        expect(results[1]).toEqual({ name: 'Eve', salary: 92000 });
+      });
+
+      it('should apply all options in correct order', () => {
+        const results = db.selectWithOptions('employees', {
+          where: { age: { $gte: 28 } },
+          orderBy: { column: 'age', direction: 'asc' },
+          offset: 1,
+          limit: 2,
+          select: ['name', 'age'],
+        });
+        expect(results).toHaveLength(2);
+        expect(results[0]).toEqual({ name: 'Alice', age: 30 });
+        expect(results[1]).toEqual({ name: 'Eve', age: 32 });
+      });
+    });
+  });
+
+  describe('count', () => {
+    beforeEach(async () => {
+      await db.createTable('orders');
+      await db.insert('orders', { id: 1, status: 'pending', amount: 100 });
+      await db.insert('orders', { id: 2, status: 'completed', amount: 250 });
+      await db.insert('orders', { id: 3, status: 'pending', amount: 75 });
+      await db.insert('orders', { id: 4, status: 'completed', amount: 300 });
+      await db.insert('orders', { id: 5, status: 'cancelled', amount: 150 });
+    });
+
+    it('should count all rows without query', () => {
+      const count = db.count('orders');
+      expect(count).toBe(5);
+    });
+
+    it('should count rows matching simple query', () => {
+      const count = db.count('orders', { status: 'pending' });
+      expect(count).toBe(2);
+    });
+
+    it('should count rows matching complex query', () => {
+      const count = db.count('orders', {
+        $and: [
+          { status: { $in: ['pending', 'completed'] } },
+          { amount: { $gte: 100 } },
+        ],
+      });
+      expect(count).toBe(3);
+    });
+
+    it('should return 0 for no matches', () => {
+      const count = db.count('orders', { status: 'refunded' });
+      expect(count).toBe(0);
+    });
+  });
+
+  describe('selectByIndexRange', () => {
+    beforeEach(async () => {
+      await db.createTable('sales');
+      await db.insert('sales', { id: 1, year: 2020, revenue: 50000 });
+      await db.insert('sales', { id: 2, year: 2021, revenue: 75000 });
+      await db.insert('sales', { id: 3, year: 2022, revenue: 90000 });
+      await db.insert('sales', { id: 4, year: 2023, revenue: 110000 });
+      await db.insert('sales', { id: 5, year: 2024, revenue: 130000 });
+      await db.createIndex('sales', 'year');
+    });
+
+    it('should select rows in range (inclusive)', () => {
+      const results = db.selectByIndexRange('sales', 'year', 2021, 2023);
+      expect(results).toHaveLength(3);
+      expect(results.map((r) => r.year).sort()).toEqual([2021, 2022, 2023]);
+    });
+
+    it('should select rows in range (exclusive min)', () => {
+      const results = db.selectByIndexRange('sales', 'year', 2021, 2023, {
+        minInclusive: false,
+        maxInclusive: true,
+      });
+      expect(results).toHaveLength(2);
+      expect(results.map((r) => r.year).sort()).toEqual([2022, 2023]);
+    });
+
+    it('should select rows in range (exclusive max)', () => {
+      const results = db.selectByIndexRange('sales', 'year', 2021, 2023, {
+        minInclusive: true,
+        maxInclusive: false,
+      });
+      expect(results).toHaveLength(2);
+      expect(results.map((r) => r.year).sort()).toEqual([2021, 2022]);
+    });
+
+    it('should select rows in range (both exclusive)', () => {
+      const results = db.selectByIndexRange('sales', 'year', 2020, 2024, {
+        minInclusive: false,
+        maxInclusive: false,
+      });
+      expect(results).toHaveLength(3);
+      expect(results.map((r) => r.year).sort()).toEqual([2021, 2022, 2023]);
+    });
+
+    it('should return empty array for no matches', () => {
+      const results = db.selectByIndexRange('sales', 'year', 2030, 2040);
+      expect(results).toHaveLength(0);
+    });
+  });
+
   describe('Persistence', () => {
     const testDbPath = './test-db.json';
 

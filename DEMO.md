@@ -224,6 +224,214 @@ Goodbye!
 - **Colored Output**: Visual feedback for success/errors
 - **Table Formatting**: Pretty-printed query results
 
+## Advanced Query Features
+
+Simple DB now supports powerful MongoDB-style query operators and SQL-like features for sophisticated data filtering, sorting, and pagination.
+
+### Query Operators
+
+#### Comparison Operators
+
+```
+# Equality (explicit)
+select products where {"price": {"$eq": 100}}
+
+# Not equal
+select products where {"category": {"$ne": "Electronics"}}
+
+# Greater than
+select products where {"price": {"$gt": 50}}
+
+# Greater than or equal
+select products where {"price": {"$gte": 100}}
+
+# Less than
+select products where {"stock": {"$lt": 10}}
+
+# Less than or equal
+select products where {"price": {"$lte": 500}}
+```
+
+#### Array Operators
+
+```
+# In array
+select products where {"category": {"$in": ["Electronics", "Furniture"]}}
+
+# Not in array
+select products where {"id": {"$nin": [1, 2, 3]}}
+```
+
+#### String Operators
+
+```
+# Starts with
+select products where {"name": {"$startsWith": "Lap"}}
+
+# Ends with
+select products where {"name": {"$endsWith": "top"}}
+
+# Contains
+select products where {"name": {"$contains": "Mobile"}}
+
+# Regular expression (use string pattern)
+select products where {"name": {"$regex": "^[A-Z]"}}
+```
+
+#### Range Operator
+
+```
+# Between (inclusive)
+select products where {"price": {"$between": [100, 500]}}
+```
+
+#### Existence and Type Operators
+
+```
+# Field exists
+select products where {"discount": {"$exists": true}}
+
+# Field doesn't exist
+select products where {"discount": {"$exists": false}}
+
+# Type checking
+select products where {"price": {"$type": "number"}}
+```
+
+#### Logical Operators
+
+```
+# AND - All conditions must match
+select products where {"$and": [{"category": "Electronics"}, {"price": {"$lt": 1000}}]}
+
+# OR - At least one condition must match
+select products where {"$or": [{"category": "Electronics"}, {"price": {"$lt": 100}}]}
+
+# NOT - Negate a condition
+select products where {"$not": {"category": "Electronics"}}
+
+# Complex nested logic
+select products where {"$and": [{"$or": [{"category": "Electronics"}, {"price": {"$lt": 200}}]}, {"stock": {"$gt": 0}}]}
+```
+
+#### Multiple Operators on Same Field
+
+```
+# Price between 100 and 500 (using multiple operators)
+select products where {"price": {"$gte": 100, "$lte": 500}}
+```
+
+### Sorting (ORDER BY)
+
+```
+# Sort ascending
+select products where {"category": "Electronics"} order by price asc
+
+# Sort descending
+select products order by stock desc
+
+# Default is ascending
+select products order by name
+```
+
+### Pagination (LIMIT and OFFSET)
+
+```
+# Limit results
+select products limit 10
+
+# Skip first N results
+select products offset 5
+
+# Combine for pagination (page 3, 10 items per page)
+select products order by id asc limit 10 offset 20
+
+# With filters
+select products where {"category": "Electronics"} order by price desc limit 5
+```
+
+### Field Projection (SELECT specific fields)
+
+```
+# Select only specific fields
+select products where {"category": "Electronics"} select [name, price]
+
+# Combined with other options
+select products where {"stock": {"$gt": 0}} order by price asc limit 10 select [name, price, stock]
+```
+
+### Index Range Queries
+
+```
+# Create an index first
+create index products price
+
+# Query exact value (O(1) lookup)
+select products index price 100
+
+# Range query on indexed column (fast!)
+select products index price range 100 500
+
+# Range queries work great for dates, numbers, etc.
+create index orders created_year
+select orders index created_year range 2020 2023
+```
+
+### Count Command
+
+```
+# Count all rows
+count products
+
+# Count matching rows
+count products where {"category": "Electronics"}
+
+# Count with complex queries
+count orders where {"$and": [{"status": "completed"}, {"amount": {"$gte": 100}}]}
+```
+
+### Real-World Query Examples
+
+#### E-Commerce Product Search
+
+```
+# Find affordable electronics in stock
+select products where {"$and": [{"category": "Electronics"}, {"price": {"$lte": 500}}, {"stock": {"$gt": 0}}]} order by price asc limit 20
+
+# Search by name and filter
+select products where {"$and": [{"name": {"$contains": "Phone"}}, {"price": {"$between": [200, 800]}}]} order by price asc
+
+# Get product count by category
+count products where {"category": "Electronics"}
+```
+
+#### User Management
+
+```
+# Find active admin users
+select users where {"$and": [{"role": "admin"}, {"status": "active"}]} order by last_login desc
+
+# Find users who haven't logged in recently (assuming login_date field)
+select users where {"last_login": {"$lt": "2024-01-01"}} order by last_login asc
+
+# Paginated user list
+select users order by username asc limit 50 offset 0
+```
+
+#### Order Analytics
+
+```
+# High-value completed orders
+select orders where {"$and": [{"status": "completed"}, {"amount": {"$gte": 1000}}]} order by amount desc
+
+# Orders in specific date range with index
+create index orders year
+select orders index year range 2023 2024
+
+# Count pending orders
+count orders where {"status": "pending"}
+```
+
 ## Tips
 
 - Use Tab completion (if your terminal supports it)
@@ -231,3 +439,7 @@ Goodbye!
 - For safety, delete requires the `all` keyword: `delete <table> all`
 - Index lookups are much faster than full table scans on large datasets
 - WAL provides durability - enable it for important data
+- Create indexes on columns you frequently filter or sort by
+- Use range queries on indexed columns for best performance
+- Combine WHERE, ORDER BY, LIMIT, and OFFSET for powerful queries
+- Projection (select [fields]) reduces data transfer in large result sets

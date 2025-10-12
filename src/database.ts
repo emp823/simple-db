@@ -10,6 +10,72 @@ import {
 
 export type Row = Record<string, any>;
 
+// Query operator types
+export interface ComparisonOperator {
+  $eq?: any;
+  $ne?: any;
+  $gt?: any;
+  $gte?: any;
+  $lt?: any;
+  $lte?: any;
+}
+
+export interface ArrayOperator {
+  $in?: any[];
+  $nin?: any[];
+}
+
+export interface StringOperator {
+  $regex?: RegExp | string;
+  $startsWith?: string;
+  $endsWith?: string;
+  $contains?: string;
+}
+
+export interface RangeOperator {
+  $between?: [any, any];
+}
+
+export interface ExistenceOperator {
+  $exists?: boolean;
+}
+
+export interface TypeOperator {
+  $type?: ColumnType | 'null' | 'undefined';
+}
+
+export type FieldQuery =
+  | any // Direct value for equality
+  | (ComparisonOperator &
+      ArrayOperator &
+      StringOperator &
+      RangeOperator &
+      ExistenceOperator &
+      TypeOperator);
+
+export interface LogicalOperator {
+  $and?: WhereQuery[];
+  $or?: WhereQuery[];
+  $not?: WhereQuery;
+}
+
+export type WhereQuery = {
+  [field: string]: FieldQuery;
+} & Partial<LogicalOperator>;
+
+export interface SortOrder {
+  column: string;
+  direction: 'asc' | 'desc';
+}
+
+export interface SelectOptions {
+  where?: WhereQuery;
+  orderBy?: SortOrder | SortOrder[];
+  limit?: number;
+  offset?: number;
+  select?: string[]; // Field projection
+}
+
 // Schema validation types
 export enum ColumnType {
   STRING = 'string',
@@ -30,6 +96,189 @@ export type Schema = Record<string, ColumnDefinition>;
 
 export interface SimpleDBOptions {
   dataFilePath?: string;
+}
+
+/**
+ * QueryEvaluator - Evaluates query operators against row data
+ */
+class QueryEvaluator {
+  /**
+   * Evaluate a WhereQuery against a row
+   */
+  static evaluate(row: Row, query: WhereQuery): boolean {
+    // Handle logical operators first
+    if (query.$and) {
+      return query.$and.every((subQuery) =>
+        QueryEvaluator.evaluate(row, subQuery)
+      );
+    }
+
+    if (query.$or) {
+      return query.$or.some((subQuery) =>
+        QueryEvaluator.evaluate(row, subQuery)
+      );
+    }
+
+    if (query.$not) {
+      return !QueryEvaluator.evaluate(row, query.$not);
+    }
+
+    // Evaluate field conditions
+    for (const [field, condition] of Object.entries(query)) {
+      // Skip logical operators
+      if (field === '$and' || field === '$or' || field === '$not') {
+        continue;
+      }
+
+      if (!QueryEvaluator.evaluateField(row[field], condition)) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  /**
+   * Evaluate a field condition
+   */
+  private static evaluateField(value: any, condition: FieldQuery): boolean {
+    // Handle direct value (equality check)
+    if (
+      condition === null ||
+      condition === undefined ||
+      typeof condition !== 'object' ||
+      condition instanceof Date ||
+      condition instanceof RegExp ||
+      Array.isArray(condition)
+    ) {
+      return this.compareValues(value, condition);
+    }
+
+    // Handle operators
+    const operators = condition as ComparisonOperator &
+      ArrayOperator &
+      StringOperator &
+      RangeOperator &
+      ExistenceOperator &
+      TypeOperator;
+
+    // Comparison operators
+    if ('$eq' in operators) {
+      if (!this.compareValues(value, operators.$eq)) return false;
+    }
+
+    if ('$ne' in operators) {
+      if (this.compareValues(value, operators.$ne)) return false;
+    }
+
+    if ('$gt' in operators) {
+      if (value <= operators.$gt) return false;
+    }
+
+    if ('$gte' in operators) {
+      if (value < operators.$gte) return false;
+    }
+
+    if ('$lt' in operators) {
+      if (value >= operators.$lt) return false;
+    }
+
+    if ('$lte' in operators) {
+      if (value > operators.$lte) return false;
+    }
+
+    // Array operators
+    if ('$in' in operators) {
+      if (!operators.$in?.includes(value)) return false;
+    }
+
+    if ('$nin' in operators) {
+      if (operators.$nin?.includes(value)) return false;
+    }
+
+    // String operators
+    if ('$regex' in operators) {
+      const regex =
+        typeof operators.$regex === 'string'
+          ? new RegExp(operators.$regex)
+          : operators.$regex;
+      if (typeof value !== 'string' || !regex?.test(value)) return false;
+    }
+
+    if ('$startsWith' in operators) {
+      if (
+        typeof value !== 'string' ||
+        !value.startsWith(operators.$startsWith!)
+      )
+        return false;
+    }
+
+    if ('$endsWith' in operators) {
+      if (typeof value !== 'string' || !value.endsWith(operators.$endsWith!))
+        return false;
+    }
+
+    if ('$contains' in operators) {
+      if (
+        typeof value !== 'string' ||
+        !value.includes(operators.$contains!)
+      )
+        return false;
+    }
+
+    // Range operator
+    if ('$between' in operators) {
+      const [min, max] = operators.$between!;
+      if (value < min || value > max) return false;
+    }
+
+    // Existence operator
+    if ('$exists' in operators) {
+      const exists = value !== undefined;
+      if (exists !== operators.$exists) return false;
+    }
+
+    // Type operator
+    if ('$type' in operators) {
+      const actualType = this.getValueType(value);
+      if (actualType !== operators.$type) return false;
+    }
+
+    return true;
+  }
+
+  /**
+   * Compare two values for equality (handles Date objects)
+   */
+  private static compareValues(a: any, b: any): boolean {
+    if (a instanceof Date && b instanceof Date) {
+      return a.getTime() === b.getTime();
+    }
+    return a === b;
+  }
+
+  /**
+   * Get the type of a value
+   */
+  private static getValueType(
+    value: any
+  ): ColumnType | 'null' | 'undefined' {
+    if (value === null) return 'null';
+    if (value === undefined) return 'undefined';
+    if (value instanceof Date) return ColumnType.DATE;
+
+    const jsType = typeof value;
+    switch (jsType) {
+      case 'string':
+        return ColumnType.STRING;
+      case 'number':
+        return ColumnType.NUMBER;
+      case 'boolean':
+        return ColumnType.BOOLEAN;
+      default:
+        return 'undefined';
+    }
+  }
 }
 
 export class SimpleDB {
@@ -255,6 +504,92 @@ export class SimpleDB {
     return table.filter(condition).map((row) => ({ ...row }));
   }
 
+  // Select rows matching a WHERE query
+  selectWhere(tableName: string, query: WhereQuery): Row[] {
+    const table = this.data.get(tableName);
+    if (!table) {
+      throw new Error(`Table ${tableName} does not exist`);
+    }
+    return table
+      .filter((row) => QueryEvaluator.evaluate(row, query))
+      .map((row) => ({ ...row }));
+  }
+
+  // Select rows with advanced options (where, orderBy, limit, offset, select)
+  selectWithOptions(tableName: string, options: SelectOptions = {}): Row[] {
+    const table = this.data.get(tableName);
+    if (!table) {
+      throw new Error(`Table ${tableName} does not exist`);
+    }
+
+    // Step 1: Filter by where clause
+    let results = table;
+    if (options.where) {
+      results = results.filter((row) =>
+        QueryEvaluator.evaluate(row, options.where!)
+      );
+    }
+
+    // Step 2: Sort
+    if (options.orderBy) {
+      const sortOrders = Array.isArray(options.orderBy)
+        ? options.orderBy
+        : [options.orderBy];
+
+      results = [...results].sort((a, b) => {
+        for (const { column, direction } of sortOrders) {
+          const aVal = a[column];
+          const bVal = b[column];
+
+          let comparison = 0;
+          if (aVal < bVal) comparison = -1;
+          else if (aVal > bVal) comparison = 1;
+
+          if (comparison !== 0) {
+            return direction === 'asc' ? comparison : -comparison;
+          }
+        }
+        return 0;
+      });
+    }
+
+    // Step 3: Pagination
+    const startIndex = options.offset ?? 0;
+    const endIndex =
+      options.limit !== undefined ? startIndex + options.limit : undefined;
+    results = results.slice(startIndex, endIndex);
+
+    // Step 4: Projection
+    if (options.select && options.select.length > 0) {
+      results = results.map((row) => {
+        const projected: Row = {};
+        for (const field of options.select!) {
+          if (field in row) {
+            projected[field] = row[field];
+          }
+        }
+        return projected;
+      });
+    }
+
+    // Step 5: Return copies
+    return results.map((row) => ({ ...row }));
+  }
+
+  // Count rows matching a WHERE query
+  count(tableName: string, query?: WhereQuery): number {
+    const table = this.data.get(tableName);
+    if (!table) {
+      throw new Error(`Table ${tableName} does not exist`);
+    }
+
+    if (!query) {
+      return table.length;
+    }
+
+    return table.filter((row) => QueryEvaluator.evaluate(row, query)).length;
+  }
+
   // Delete rows matching a condition
   async delete(
     tableName: string,
@@ -451,6 +786,54 @@ export class SimpleDB {
     }
 
     return Array.from(rowIndices).map((index) => ({ ...table[index] }));
+  }
+
+  // Select rows using an index with range query
+  selectByIndexRange(
+    tableName: string,
+    columnName: string,
+    min: any,
+    max: any,
+    options?: { minInclusive?: boolean; maxInclusive?: boolean }
+  ): Row[] {
+    const table = this.data.get(tableName);
+    if (!table) {
+      throw new Error(`Table ${tableName} does not exist`);
+    }
+
+    const tableIndexes = this.indexes.get(tableName)!;
+    if (!tableIndexes.has(columnName)) {
+      throw new Error(`Index on ${tableName}.${columnName} does not exist`);
+    }
+
+    const minInclusive = options?.minInclusive ?? true;
+    const maxInclusive = options?.maxInclusive ?? true;
+
+    const columnIndex = tableIndexes.get(columnName)!;
+    const matchingIndices = new Set<number>();
+
+    // Iterate through all values in the index
+    for (const [value, rowIndices] of columnIndex.entries()) {
+      let inRange = false;
+
+      if (minInclusive && maxInclusive) {
+        inRange = value >= min && value <= max;
+      } else if (minInclusive && !maxInclusive) {
+        inRange = value >= min && value < max;
+      } else if (!minInclusive && maxInclusive) {
+        inRange = value > min && value <= max;
+      } else {
+        inRange = value > min && value < max;
+      }
+
+      if (inRange) {
+        rowIndices.forEach((idx) => matchingIndices.add(idx));
+      }
+    }
+
+    return Array.from(matchingIndices)
+      .sort((a, b) => a - b) // Maintain original row order
+      .map((index) => ({ ...table[index] }));
   }
 
   // Drop a table and all its indexes

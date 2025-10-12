@@ -1,5 +1,5 @@
 import * as readline from 'readline';
-import { SimpleDB, ColumnType } from './database';
+import { SimpleDB, ColumnType, WhereQuery, SelectOptions } from './database';
 
 export class SimpleDBCLI {
   private db: SimpleDB | null = null;
@@ -133,7 +133,11 @@ ${this.colors.reset}`);
         break;
 
       case 'select':
-        this.handleSelect(parts.slice(1));
+        this.handleSelect(parts.slice(1), input);
+        break;
+
+      case 'count':
+        this.handleCount(parts.slice(1), input);
         break;
 
       case 'update':
@@ -389,9 +393,11 @@ ${this.colors.reset}`);
     }
   }
 
-  private handleSelect(args: string[]): void {
+  private handleSelect(args: string[], fullInput: string): void {
     if (args.length < 1) {
-      this.error('Usage: select <table> [index <column> <value>]');
+      this.error('Usage: select <table> [where <query>] [order by <col> <asc|desc>] [limit <n>] [offset <n>] [select [fields]]');
+      this.info('Or: select <table> index <column> <value>');
+      this.info('Or: select <table> index <column> range <min> <max>');
       return;
     }
 
@@ -400,16 +406,39 @@ ${this.colors.reset}`);
     try {
       let rows;
 
+      // Check for index-based queries
       if (args[1] === 'index') {
         if (args.length < 4) {
           this.error('Usage: select <table> index <column> <value>');
+          this.info('Or: select <table> index <column> range <min> <max>');
           return;
         }
         const columnName = args[2];
-        const value = this.parseValue(args[3]);
-        rows = this.db!.selectByIndex(tableName, columnName, value);
+
+        if (args[3] === 'range') {
+          // Range query on index
+          if (args.length < 6) {
+            this.error('Usage: select <table> index <column> range <min> <max>');
+            return;
+          }
+          const min = this.parseValue(args[4]);
+          const max = this.parseValue(args[5]);
+          rows = this.db!.selectByIndexRange(tableName, columnName, min, max);
+        } else {
+          // Exact match on index
+          const value = this.parseValue(args[3]);
+          rows = this.db!.selectByIndex(tableName, columnName, value);
+        }
       } else {
-        rows = this.db!.selectAll(tableName);
+        // Parse advanced query syntax
+        const options = this.parseSelectOptions(fullInput, tableName);
+
+        if (options) {
+          rows = this.db!.selectWithOptions(tableName, options);
+        } else {
+          // Simple select all
+          rows = this.db!.selectAll(tableName);
+        }
       }
 
       if (rows.length === 0) {
@@ -419,6 +448,93 @@ ${this.colors.reset}`);
 
       console.log(`\n${this.highlight(`Found ${rows.length} row(s):`)}`);
       this.printTable(rows);
+    } catch (err) {
+      this.error((err as Error).message);
+    }
+  }
+
+  /**
+   * Parse SELECT options from input string
+   * Supports: where {...}, order by col asc/desc, limit N, offset N, select [fields]
+   */
+  private parseSelectOptions(input: string, _tableName: string): SelectOptions | null {
+    const options: SelectOptions = {};
+    let hasOptions = false;
+
+    // Extract WHERE clause
+    const whereMatch = input.match(/where\s+({.+?})(?:\s+order\s+by|\s+limit|\s+offset|\s+select|$)/i);
+    if (whereMatch) {
+      try {
+        options.where = JSON.parse(whereMatch[1]) as WhereQuery;
+        hasOptions = true;
+      } catch (err) {
+        throw new Error(`Invalid WHERE clause JSON: ${(err as Error).message}`);
+      }
+    }
+
+    // Extract ORDER BY clause
+    const orderByMatch = input.match(/order\s+by\s+(\w+)(?:\s+(asc|desc))?/i);
+    if (orderByMatch) {
+      options.orderBy = {
+        column: orderByMatch[1],
+        direction: (orderByMatch[2]?.toLowerCase() as 'asc' | 'desc') || 'asc'
+      };
+      hasOptions = true;
+    }
+
+    // Extract LIMIT
+    const limitMatch = input.match(/limit\s+(\d+)/i);
+    if (limitMatch) {
+      options.limit = parseInt(limitMatch[1], 10);
+      hasOptions = true;
+    }
+
+    // Extract OFFSET
+    const offsetMatch = input.match(/offset\s+(\d+)/i);
+    if (offsetMatch) {
+      options.offset = parseInt(offsetMatch[1], 10);
+      hasOptions = true;
+    }
+
+    // Extract SELECT projection
+    const selectMatch = input.match(/select\s+\[([^\]]+)\]/i);
+    if (selectMatch) {
+      options.select = selectMatch[1]
+        .split(',')
+        .map(field => field.trim().replace(/["']/g, ''));
+      hasOptions = true;
+    }
+
+    return hasOptions ? options : null;
+  }
+
+  private handleCount(args: string[], fullInput: string): void {
+    if (args.length < 1) {
+      this.error('Usage: count <table> [where <query>]');
+      this.info('Example: count users');
+      this.info('Example: count users where {"age": {"$gte": 25}}');
+      return;
+    }
+
+    const tableName = args[0];
+
+    try {
+      // Check if there's a WHERE clause
+      const whereMatch = fullInput.match(/where\s+({.+})/i);
+      let count: number;
+
+      if (whereMatch) {
+        try {
+          const whereQuery = JSON.parse(whereMatch[1]) as WhereQuery;
+          count = this.db!.count(tableName, whereQuery);
+        } catch (err) {
+          throw new Error(`Invalid WHERE clause JSON: ${(err as Error).message}`);
+        }
+      } else {
+        count = this.db!.count(tableName);
+      }
+
+      this.success(`Count: ${count} row(s) in '${tableName}'`);
     } catch (err) {
       this.error((err as Error).message);
     }
@@ -830,13 +946,21 @@ ${this.colors.cyan}Table Management:${this.colors.reset}
   list indexes <table>            List indexes for a table
 
 ${this.colors.cyan}Data Operations:${this.colors.reset}
-  insert <table> <json>                 Insert a row
-  select <table>                        Select all rows
-  select <table> index <col> <val>      Select using index
-  update <table> <json>                 Update all rows
-  update <table> where <cond> set <upd> Update matching rows
-  delete <table> all                    Delete all rows
-  delete <table> where <cond>           Delete matching rows
+  insert <table> <json>                      Insert a row
+  select <table>                             Select all rows
+  select <table> where <query>               Select with WHERE clause
+  select <table> where <q> order by <col>    Select with sorting
+  select <table> where <q> limit <n>         Select with limit
+  select <table> where <q> offset <n>        Select with offset
+  select <table> where <q> select [fields]   Select specific fields
+  select <table> index <col> <val>           Select using index
+  select <table> index <col> range <min> <max> Range query on index
+  count <table>                              Count all rows
+  count <table> where <query>                Count matching rows
+  update <table> <json>                      Update all rows
+  update <table> where <cond> set <upd>      Update matching rows
+  delete <table> all                         Delete all rows
+  delete <table> where <cond>                Delete matching rows
 
 ${this.colors.cyan}Index Management:${this.colors.reset}
   create index <table> <column>   Create an index
