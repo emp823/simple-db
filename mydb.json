@@ -1,0 +1,172 @@
+{
+  "version": "1.0",
+  "tables": [
+    {
+      "name": "users",
+      "rows": [
+        {
+          "id": 1,
+          "name": "Alice",
+          "age": 31,
+          "department": "Management",
+          "email": "alice@example.com",
+          "salary": 120000
+        },
+        {
+          "id": 2,
+          "name": "Bob",
+          "age": 25,
+          "department": "Sales",
+          "email": "bob@example.com"
+        },
+        {
+          "id": 3,
+          "name": "Charlie",
+          "age": 35,
+          "department": "Engineering",
+          "email": "charlie@example.com",
+          "salary": 120000
+        }
+      ]
+    },
+    {
+      "name": "products",
+      "rows": [
+        {
+          "id": 100,
+          "name": "Widget",
+          "price": 29.99
+        }
+      ]
+    },
+    {
+      "name": "posts",
+      "rows": [
+        {
+          "id": 1,
+          "title": "Hello World",
+          "author_id": 1
+        },
+        {
+          "id": 2,
+          "title": "Database Design",
+          "author_id": 3
+        }
+      ]
+    }
+  ],
+  "schemas": [
+    {
+      "name": "users",
+      "schema": {
+        "id": {
+          "type": "number",
+          "required": true
+        },
+        "name": {
+          "type": "string",
+          "required": true
+        },
+        "age": {
+          "type": "number",
+          "required": true
+        },
+        "department": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string",
+          "required": true
+        }
+      }
+    },
+    {
+      "name": "products",
+      "schema": {
+        "id": {
+          "type": "number",
+          "required": true
+        },
+        "name": {
+          "type": "string",
+          "required": true
+        },
+        "price": {
+          "type": "number"
+        }
+      }
+    },
+    {
+      "name": "posts",
+      "schema": {
+        "id": {
+          "type": "number",
+          "required": true
+        },
+        "title": {
+          "type": "string",
+          "required": true
+        },
+        "author_id": {
+          "type": "number",
+          "required": true
+        }
+      }
+    }
+  ],
+  "indexes": [
+    {
+      "name": "users",
+      "columns": [
+        "department",
+        "email",
+        "name,department"
+      ]
+    },
+    {
+      "name": "products",
+      "columns": []
+    },
+    {
+      "name": "posts",
+      "columns": []
+    }
+  ],
+  "constraints": [
+    {
+      "name": "users",
+      "constraints": [
+        {
+          "name": "uk_user_email",
+          "type": "UNIQUE",
+          "tableName": "users",
+          "columns": [
+            "email"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "products",
+      "constraints": []
+    },
+    {
+      "name": "posts",
+      "constraints": [
+        {
+          "name": "fk_post_author",
+          "type": "FOREIGN_KEY",
+          "tableName": "posts",
+          "columns": [
+            "author_id"
+          ],
+          "referencedTable": "users",
+          "referencedColumns": [
+            "id"
+          ],
+          "onDelete": "RESTRICT"
+        }
+      ]
+    }
+  ]
+}

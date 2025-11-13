@@ -725,7 +725,7 @@ describe('SimpleDB', () => {
     });
 
     describe('Default values', () => {
-      beforeEach(() => {
+      beforeEach(async () => {
         const schema: Schema = {
           id: { type: ColumnType.NUMBER },
           name: { type: ColumnType.STRING },
@@ -740,18 +740,18 @@ describe('SimpleDB', () => {
             defaultValue: new Date('2024-01-01'),
           },
         };
-        db.createTable('users', schema);
+        await db.createTable('users', schema);
       });
 
-      it('should apply default value when field is missing', () => {
+      it('should apply default value when field is missing', async () => {
         const row = { id: 1, name: 'Alice' };
-        db.insert('users', row);
+        await db.insert('users', row);
         const result = db.selectAll('users')[0];
         expect(result.status).toBe('active');
         expect(result.createdAt).toEqual(new Date('2024-01-01'));
       });
 
-      it('should not apply default value when field is provided', () => {
+      it('should not apply default value when field is provided', async () => {
         const customDate = new Date('2024-06-01');
         const row = {
           id: 1,
@@ -759,15 +759,15 @@ describe('SimpleDB', () => {
           status: 'inactive',
           createdAt: customDate,
         };
-        db.insert('users', row);
+        await db.insert('users', row);
         const result = db.selectAll('users')[0];
         expect(result.status).toBe('inactive');
         expect(result.createdAt).toEqual(customDate);
       });
 
-      it('should apply default for one field but not another', () => {
+      it('should apply default for one field but not another', async () => {
         const row = { id: 1, name: 'Alice', status: 'pending' };
-        db.insert('users', row);
+        await db.insert('users', row);
         const result = db.selectAll('users')[0];
         expect(result.status).toBe('pending');
         expect(result.createdAt).toEqual(new Date('2024-01-01'));
@@ -1916,6 +1916,244 @@ describe('SimpleDB', () => {
         await expect(
           SimpleDB.create({ dataFilePath: testDbPath })
         ).rejects.toThrow('Unsupported database file version');
+      });
+    });
+  });
+
+  describe('Auto-Increment', () => {
+    const testDbPath = './test-autoincrement-db.json';
+
+    afterEach(async () => {
+      const fs = await import('fs/promises');
+      try {
+        await fs.unlink(testDbPath);
+      } catch {
+        // Ignore if file doesn't exist
+      }
+    });
+
+    describe('Schema validation', () => {
+      it('should accept autoIncrement on id column with NUMBER type', async () => {
+        const schema: Schema = {
+          id: { type: ColumnType.NUMBER, autoIncrement: true },
+          name: { type: ColumnType.STRING },
+        };
+        await expect(db.createTable('users', schema)).resolves.not.toThrow();
+      });
+
+      it('should reject autoIncrement on non-id column', async () => {
+        const schema: Schema = {
+          id: { type: ColumnType.NUMBER },
+          sequence: { type: ColumnType.NUMBER, autoIncrement: true },
+        };
+        await expect(db.createTable('users', schema)).rejects.toThrow(
+          "autoIncrement can only be used on 'id' column, not 'sequence'"
+        );
+      });
+
+      it('should reject autoIncrement with non-NUMBER type', async () => {
+        const schema: Schema = {
+          id: { type: ColumnType.STRING, autoIncrement: true },
+          name: { type: ColumnType.STRING },
+        };
+        await expect(db.createTable('users', schema)).rejects.toThrow(
+          "autoIncrement requires NUMBER type, but 'id' column has type string"
+        );
+      });
+    });
+
+    describe('Auto-generation', () => {
+      beforeEach(async () => {
+        const schema: Schema = {
+          id: { type: ColumnType.NUMBER, autoIncrement: true },
+          name: { type: ColumnType.STRING },
+        };
+        await db.createTable('users', schema);
+      });
+
+      it('should auto-generate sequential IDs', async () => {
+        await db.insert('users', { name: 'Alice' });
+        await db.insert('users', { name: 'Bob' });
+        await db.insert('users', { name: 'Charlie' });
+
+        const users = db.selectAll('users');
+        expect(users).toEqual([
+          { id: 1, name: 'Alice' },
+          { id: 2, name: 'Bob' },
+          { id: 3, name: 'Charlie' },
+        ]);
+      });
+
+      it('should allow manual ID assignment', async () => {
+        await db.insert('users', { name: 'Alice' }); // id: 1
+        await db.insert('users', { id: 100, name: 'Bob' }); // Manual id
+        await db.insert('users', { name: 'Charlie' }); // id: 101
+
+        const users = db.selectAll('users');
+        expect(users[0].id).toBe(1);
+        expect(users[1].id).toBe(100);
+        expect(users[2].id).toBe(101);
+      });
+
+      it('should update sequence after manual ID', async () => {
+        await db.insert('users', { id: 50, name: 'Alice' });
+        await db.insert('users', { name: 'Bob' }); // Should be 51
+
+        const users = db.selectAll('users');
+        expect(users[0].id).toBe(50);
+        expect(users[1].id).toBe(51);
+      });
+
+      it('should handle gaps in sequence', async () => {
+        await db.insert('users', { name: 'Alice' }); // id: 1
+        await db.insert('users', { id: 10, name: 'Bob' }); // Manual gap
+        await db.insert('users', { name: 'Charlie' }); // id: 11
+
+        const users = db.selectAll('users');
+        expect(users.map((u) => u.id)).toEqual([1, 10, 11]);
+      });
+
+      it('should not auto-generate when id is null or undefined', async () => {
+        await db.insert('users', { name: 'Alice' });
+        await db.insert('users', { id: null, name: 'Bob' });
+        await db.insert('users', { id: undefined, name: 'Charlie' });
+
+        const users = db.selectAll('users');
+        expect(users).toHaveLength(3);
+        expect(users[0].id).toBe(1);
+        expect(users[1].id).toBe(2);
+        expect(users[2].id).toBe(3);
+      });
+    });
+
+    describe('Primary key enforcement with auto-increment', () => {
+      beforeEach(async () => {
+        const schema: Schema = {
+          id: { type: ColumnType.NUMBER, autoIncrement: true },
+          name: { type: ColumnType.STRING },
+        };
+        await db.createTable('users', schema);
+      });
+
+      it('should prevent duplicate manually assigned IDs', async () => {
+        await db.insert('users', { id: 5, name: 'Alice' });
+        await expect(
+          db.insert('users', { id: 5, name: 'Bob' })
+        ).rejects.toThrow(
+          'Primary key violation: Row with id=5 already exists'
+        );
+      });
+
+      it('should prevent auto-generated ID from conflicting with manual ID', async () => {
+        await db.insert('users', { id: 1, name: 'Alice' });
+        await db.insert('users', { name: 'Bob' }); // Should be id: 2, not 1
+
+        const users = db.selectAll('users');
+        expect(users).toHaveLength(2);
+        expect(users[0].id).toBe(1);
+        expect(users[1].id).toBe(2);
+      });
+    });
+
+    describe('Persistence', () => {
+      it('should save and restore sequence state', async () => {
+        const schema: Schema = {
+          id: { type: ColumnType.NUMBER, autoIncrement: true },
+          name: { type: ColumnType.STRING },
+        };
+        await db.createTable('users', schema);
+        await db.insert('users', { name: 'Alice' });
+        await db.insert('users', { name: 'Bob' });
+
+        await db.save(testDbPath);
+
+        const db2 = new SimpleDB();
+        await db2.load(testDbPath);
+        await db2.insert('users', { name: 'Charlie' });
+
+        const users = db2.selectAll('users');
+        expect(users).toHaveLength(3);
+        expect(users[2].id).toBe(3);
+      });
+
+      it('should handle sequences after manual IDs on reload', async () => {
+        const schema: Schema = {
+          id: { type: ColumnType.NUMBER, autoIncrement: true },
+          name: { type: ColumnType.STRING },
+        };
+        await db.createTable('users', schema);
+        await db.insert('users', { name: 'Alice' }); // id: 1
+        await db.insert('users', { id: 50, name: 'Bob' }); // Manual
+
+        await db.save(testDbPath);
+
+        const db2 = new SimpleDB();
+        await db2.load(testDbPath);
+        await db2.insert('users', { name: 'Charlie' });
+
+        const users = db2.selectAll('users');
+        expect(users[2].id).toBe(51);
+      });
+    });
+
+    describe('defineSchema with autoIncrement', () => {
+      it('should initialize sequence for existing table', async () => {
+        await db.createTable('users');
+        await db.insert('users', { id: 10, name: 'Alice' });
+        await db.insert('users', { id: 20, name: 'Bob' });
+
+        const schema: Schema = {
+          id: { type: ColumnType.NUMBER, autoIncrement: true },
+          name: { type: ColumnType.STRING },
+        };
+        db.defineSchema('users', schema);
+
+        await db.insert('users', { name: 'Charlie' });
+
+        const users = db.selectAll('users');
+        expect(users[2].id).toBe(21); // Should be max(existing IDs) + 1
+      });
+
+      it('should remove sequence when autoIncrement disabled', async () => {
+        const schema1: Schema = {
+          id: { type: ColumnType.NUMBER, autoIncrement: true },
+          name: { type: ColumnType.STRING },
+        };
+        await db.createTable('users', schema1);
+        await db.insert('users', { name: 'Alice' }); // id: 1
+
+        const schema2: Schema = {
+          id: { type: ColumnType.NUMBER, required: false },
+          name: { type: ColumnType.STRING },
+        };
+        db.defineSchema('users', schema2);
+
+        // Should now require manual ID (or allow missing if required: false)
+        await db.insert('users', { id: 2, name: 'Bob' });
+        const users = db.selectAll('users');
+        expect(users).toHaveLength(2);
+        expect(users[0].id).toBe(1);
+        expect(users[1].id).toBe(2);
+      });
+    });
+
+    describe('dropTable', () => {
+      it('should remove sequence when table is dropped', async () => {
+        const schema: Schema = {
+          id: { type: ColumnType.NUMBER, autoIncrement: true },
+          name: { type: ColumnType.STRING },
+        };
+        await db.createTable('users', schema);
+        await db.insert('users', { name: 'Alice' });
+
+        await db.dropTable('users');
+
+        // Recreate table - should start from 1 again
+        await db.createTable('users', schema);
+        await db.insert('users', { name: 'Bob' });
+
+        const users = db.selectAll('users');
+        expect(users[0].id).toBe(1);
       });
     });
   });

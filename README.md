@@ -6,6 +6,7 @@ A lightweight, in-memory database implementation written in TypeScript. Perfect 
 
 - **In-Memory Storage**: Fast data operations with Map-based storage
 - **Primary Key Enforcement**: Automatic uniqueness constraint on `id` column
+- **Auto-Increment**: Automatic ID generation with configurable sequences
 - **Schema Validation**: Define column types and validate data on insert/update
 - **Database Constraints**: UNIQUE, CHECK, and FOREIGN KEY constraints with referential integrity
 - **Indexing Support**: Create indexes on columns for O(1) lookup performance
@@ -14,7 +15,7 @@ A lightweight, in-memory database implementation written in TypeScript. Perfect 
 - **Type-Safe**: Full TypeScript support with strict typing
 - **Simple API**: Easy-to-use CRUD operations
 - **Zero Dependencies**: No external runtime dependencies
-- **Well Tested**: Comprehensive test suite with 170+ tests
+- **Well Tested**: Comprehensive test suite with 185+ tests
 
 ## Installation
 
@@ -168,6 +169,85 @@ db.update('users', (row) => row.id === 2, { id: 1 });
 db.createTable('logs');
 db.insert('logs', { message: 'Event 1' });
 db.insert('logs', { message: 'Event 2' }); // ✓ No id required
+```
+
+## Auto-Increment Primary Keys
+
+Simple DB supports automatic ID generation with auto-increment sequences. This eliminates the need to manually track and assign IDs.
+
+### Enabling Auto-Increment
+
+Define a schema with `autoIncrement: true` on the `id` column:
+
+```typescript
+import { SimpleDB, ColumnType } from 'simple-db';
+
+const db = new SimpleDB();
+
+// Create table with auto-increment
+await db.createTable('users', {
+  id: { type: ColumnType.NUMBER, autoIncrement: true },
+  name: { type: ColumnType.STRING },
+  email: { type: ColumnType.STRING },
+});
+```
+
+### Using Auto-Increment
+
+With auto-increment enabled, you can insert rows without providing an ID:
+
+```typescript
+// IDs are generated automatically
+await db.insert('users', { name: 'Alice', email: 'alice@example.com' });
+// { id: 1, name: 'Alice', email: 'alice@example.com' }
+
+await db.insert('users', { name: 'Bob', email: 'bob@example.com' });
+// { id: 2, name: 'Bob', email: 'bob@example.com' }
+
+await db.insert('users', { name: 'Charlie', email: 'charlie@example.com' });
+// { id: 3, name: 'Charlie', email: 'charlie@example.com' }
+```
+
+### Manual ID Assignment
+
+You can still manually assign IDs when needed. The sequence automatically adjusts:
+
+```typescript
+// Manual ID assignment
+await db.insert('users', { id: 100, name: 'Diana', email: 'diana@example.com' });
+// { id: 100, name: 'Diana', email: 'diana@example.com' }
+
+// Next auto-generated ID will be 101
+await db.insert('users', { name: 'Eve', email: 'eve@example.com' });
+// { id: 101, name: 'Eve', email: 'eve@example.com' }
+```
+
+### Auto-Increment Features
+
+- **Automatic**: IDs are generated sequentially starting from 1
+- **Flexible**: Supports manual ID assignment alongside auto-generation
+- **Persistent**: Sequence state is saved and restored with the database
+- **Type-Safe**: Only works with `NUMBER` type on the `id` column
+- **Primary Key Enforcement**: Auto-generated IDs are still subject to uniqueness constraints
+
+### Restrictions
+
+- Auto-increment can **only** be used on the `id` column (no composite keys or other columns)
+- The column must have `type: ColumnType.NUMBER`
+- Auto-increment tables still enforce primary key uniqueness
+
+```typescript
+// ✗ Invalid - auto-increment on non-id column
+await db.createTable('items', {
+  sequence: { type: ColumnType.NUMBER, autoIncrement: true }, // Error!
+  name: { type: ColumnType.STRING },
+});
+
+// ✗ Invalid - auto-increment on non-number type
+await db.createTable('items', {
+  id: { type: ColumnType.STRING, autoIncrement: true }, // Error!
+  name: { type: ColumnType.STRING },
+});
 ```
 
 ## Schema Validation

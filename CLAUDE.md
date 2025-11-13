@@ -36,6 +36,7 @@ Simple DB is a lightweight, in-memory database implementation written in TypeScr
 - `data: Map<tableName, Row[]>` - Main storage: table name maps to array of rows
 - `indexes: Map<tableName, Map<columnName, Map<value, Set<rowIndex>>>>` - Three-level nested index structure for O(1) lookups
 - `schemas: Map<tableName, Schema>` - Optional schema definitions for validation
+- `sequences: Map<tableName, number>` - Auto-increment sequences: next ID value per table
 - `transactionLog?: TransactionLog` - Optional WAL transaction log for recovery
 - `autoSaveInterval?: NodeJS.Timeout` - Auto-save timer when persistence is enabled
 
@@ -43,18 +44,20 @@ Simple DB is a lightweight, in-memory database implementation written in TypeScr
 
 **Primary Key Enforcement**: Automatic uniqueness constraint on the `id` column (if present) without explicit configuration. Checked during insert and update operations.
 
+**Auto-Increment Sequences**: Automatic ID generation when `autoIncrement: true` is set on the `id` column in schema. Sequences start at 1, support manual ID assignment, and persist with the database. The sequence is updated whenever a manual ID >= current sequence is inserted.
+
 **Index Maintenance**: Indexes are automatically updated on insert, update, and delete operations. The system smartly rebuilds indexes only when indexed columns are modified during updates.
 
-**Schema Validation**: Optional type checking with support for required fields, nullable fields, and default values. Validation occurs during insert (full validation) and update (partial validation for changed fields only).
+**Schema Validation**: Optional type checking with support for required fields, nullable fields, default values, and auto-increment. Validation occurs during insert (full validation) and update (partial validation for changed fields only).
 
 **Copy-on-Read**: All select operations return copies of rows to prevent external mutation of internal data.
 
 ### Persistence System
 
-**Save/Load** (`src/database.ts:451-552`)
+**Save/Load** (`src/database.ts:1448-1559`)
 - Atomic writes using temporary files with rename for crash safety
 - Serialization handles Date objects specially with `__type: 'Date'` markers
-- Schemas and indexes are saved as metadata and reconstructed on load
+- Schemas, indexes, and sequences are saved as metadata and reconstructed on load
 - Version field (`1.0`) for future compatibility
 
 **Transaction Log** (`src/transaction-log.ts`)
@@ -78,6 +81,7 @@ Simple DB is a lightweight, in-memory database implementation written in TypeScr
 Tests are organized by feature in `src/__tests__/database.test.ts`:
 - Basic CRUD operations
 - Primary key enforcement
+- Auto-increment (schema validation, ID generation, manual assignment, persistence)
 - Schema validation (type checking, required fields, nullable fields, defaults)
 - Index creation, usage, and automatic maintenance
 - Persistence (save/load, auto-save, Date serialization)
@@ -103,6 +107,15 @@ All database operations that modify data (insert, update, delete, createTable, d
 - Remember schema validation applies only to tables with defined schemas
 - Updates are partial - only validate fields being changed
 - Default values are applied during insert, not update
+
+**Auto-Increment Implementation** (`src/database.ts:784-800`):
+- `validateAutoIncrementSchema()` ensures autoIncrement is only on 'id' column with NUMBER type
+- Sequences are initialized to 1 when a schema with autoIncrement is defined
+- During insert, if id is missing/null/undefined, auto-generate from sequence
+- If manual ID provided and >= current sequence, update sequence to ID + 1
+- Sequences are saved/loaded with database in JSON format
+- WAL recovery restores sequences from CREATE_TABLE and INSERT operations
+- dropTable() removes the sequence for that table
 
 ### Important Constraints
 

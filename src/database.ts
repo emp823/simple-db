@@ -90,6 +90,7 @@ export interface ColumnDefinition {
   required?: boolean; // Default: true
   nullable?: boolean; // Default: false
   defaultValue?: any;
+  autoIncrement?: boolean; // Default: false. Only valid for 'id' column with NUMBER type
 }
 
 export type Schema = Record<string, ColumnDefinition>;
@@ -263,10 +264,7 @@ class QueryEvaluator {
     }
 
     if ('$contains' in operators) {
-      if (
-        typeof value !== 'string' ||
-        !value.includes(operators.$contains!)
-      )
+      if (typeof value !== 'string' || !value.includes(operators.$contains!))
         return false;
     }
 
@@ -304,9 +302,7 @@ class QueryEvaluator {
   /**
    * Get the type of a value
    */
-  private static getValueType(
-    value: any
-  ): ColumnType | 'null' | 'undefined' {
+  private static getValueType(value: any): ColumnType | 'null' | 'undefined' {
     if (value === null) return 'null';
     if (value === undefined) return 'undefined';
     if (value instanceof Date) return ColumnType.DATE;
@@ -333,6 +329,8 @@ export class SimpleDB {
   private schemas: Map<string, Schema> = new Map();
   // Constraint storage: tableName -> Constraint[]
   private constraints: Map<string, Constraint[]> = new Map();
+  // Auto-increment sequences: tableName -> next ID value
+  private sequences: Map<string, number> = new Map();
   // Auto-save state
   private autoSaveInterval?: NodeJS.Timeout | undefined;
   private autoSaveFilepath?: string | undefined;
@@ -371,6 +369,16 @@ export class SimpleDB {
       throw new Error(`Table ${tableName} already exists`);
     }
 
+    // Validate autoIncrement if schema provided
+    if (schema) {
+      this.validateAutoIncrementSchema(schema);
+
+      // Initialize sequence if autoIncrement is enabled on 'id' column
+      if (schema.id?.autoIncrement) {
+        this.sequences.set(tableName, 1);
+      }
+    }
+
     // Log the operation
     if (this.transactionLog?.isActive()) {
       await this.transactionLog.append({
@@ -393,7 +401,49 @@ export class SimpleDB {
     if (!this.data.has(tableName)) {
       throw new Error(`Table ${tableName} does not exist`);
     }
+
+    // Validate autoIncrement
+    this.validateAutoIncrementSchema(schema);
+
+    // Initialize or update sequence if autoIncrement is enabled on 'id' column
+    if (schema.id?.autoIncrement) {
+      if (!this.sequences.has(tableName)) {
+        // Find the max existing id value to initialize sequence
+        const table = this.data.get(tableName)!;
+        let maxId = 0;
+        for (const row of table) {
+          if (typeof row.id === 'number' && row.id > maxId) {
+            maxId = row.id;
+          }
+        }
+        this.sequences.set(tableName, maxId + 1);
+      }
+    } else {
+      // Remove sequence if autoIncrement is disabled
+      this.sequences.delete(tableName);
+    }
+
     this.schemas.set(tableName, schema);
+  }
+
+  // Validate autoIncrement schema configuration
+  private validateAutoIncrementSchema(schema: Schema): void {
+    for (const [columnName, columnDef] of Object.entries(schema)) {
+      if (columnDef.autoIncrement) {
+        // autoIncrement can only be used on 'id' column
+        if (columnName !== 'id') {
+          throw new Error(
+            `autoIncrement can only be used on 'id' column, not '${columnName}'`
+          );
+        }
+        // autoIncrement requires NUMBER type
+        if (columnDef.type !== ColumnType.NUMBER) {
+          throw new Error(
+            `autoIncrement requires NUMBER type, but 'id' column has type ${columnDef.type}`
+          );
+        }
+      }
+    }
   }
 
   // Get schema for a table
@@ -539,9 +589,7 @@ export class SimpleDB {
     // If update, check if values actually changed
     if (isUpdate && oldRow) {
       const oldValues = constraint.columns.map((col) => oldRow[col]);
-      const valuesChanged = values.some(
-        (val, idx) => val !== oldValues[idx]
-      );
+      const valuesChanged = values.some((val, idx) => val !== oldValues[idx]);
       if (!valuesChanged) {
         // Values didn't change, no need to check uniqueness
         return;
@@ -555,9 +603,7 @@ export class SimpleDB {
         return false;
       }
 
-      return constraint.columns.every(
-        (col) => existingRow[col] === row[col]
-      );
+      return constraint.columns.every((col) => existingRow[col] === row[col]);
     });
 
     if (exists) {
@@ -570,10 +616,7 @@ export class SimpleDB {
   }
 
   // Validate check constraint
-  private validateCheckConstraint(
-    constraint: CheckConstraint,
-    row: Row
-  ): void {
+  private validateCheckConstraint(constraint: CheckConstraint, row: Row): void {
     if (!constraint.check(row)) {
       throw new Error(
         `Check constraint '${constraint.name}' violated${constraint.checkExpression ? `: ${constraint.checkExpression}` : ''}`
@@ -667,8 +710,7 @@ export class SimpleDB {
           (constraint as ForeignKeyConstraint).referencedTable === tableName
         ) {
           const fkConstraint = constraint as ForeignKeyConstraint;
-          const action =
-            fkConstraint.onDelete || ForeignKeyAction.RESTRICT;
+          const action = fkConstraint.onDelete || ForeignKeyAction.RESTRICT;
 
           switch (action) {
             case ForeignKeyAction.RESTRICT: {
@@ -687,10 +729,7 @@ export class SimpleDB {
               );
 
               for (const rowToDelete of rowsToDelete) {
-                await this.delete(
-                  otherTable,
-                  (r) => r === rowToDelete
-                );
+                await this.delete(otherTable, (r) => r === rowToDelete);
               }
               break;
             }
@@ -726,8 +765,30 @@ export class SimpleDB {
       throw new Error(`Table ${tableName} does not exist`);
     }
 
+    // Handle auto-increment for 'id' column
+    const rowToInsert = { ...row };
+    const schema = this.schemas.get(tableName);
+    if (schema?.id?.autoIncrement) {
+      if (
+        !('id' in rowToInsert) ||
+        rowToInsert.id === undefined ||
+        rowToInsert.id === null
+      ) {
+        // Auto-generate ID
+        const nextId = this.sequences.get(tableName) || 1;
+        rowToInsert.id = nextId;
+        this.sequences.set(tableName, nextId + 1);
+      } else if (typeof rowToInsert.id === 'number') {
+        // Manual ID provided - update sequence if needed
+        const currentSeq = this.sequences.get(tableName) || 1;
+        if (rowToInsert.id >= currentSeq) {
+          this.sequences.set(tableName, rowToInsert.id + 1);
+        }
+      }
+    }
+
     // Validate row against schema
-    const validatedRow = this.validateRow(tableName, row, false);
+    const validatedRow = this.validateRow(tableName, rowToInsert, false);
 
     // Enforce primary key uniqueness on 'id' column
     if ('id' in validatedRow) {
@@ -886,11 +947,15 @@ export class SimpleDB {
 
       // Only throw error for RESTRICT actions
       const restrictViolations = violations.filter(
-        (fk) => (fk.onDelete || ForeignKeyAction.RESTRICT) === ForeignKeyAction.RESTRICT
+        (fk) =>
+          (fk.onDelete || ForeignKeyAction.RESTRICT) ===
+          ForeignKeyAction.RESTRICT
       );
 
       if (restrictViolations.length > 0) {
-        const constraintNames = restrictViolations.map((fk) => fk.name).join(', ');
+        const constraintNames = restrictViolations
+          .map((fk) => fk.name)
+          .join(', ');
         throw new Error(
           `Cannot delete row from '${tableName}': foreign key constraint(s) ${constraintNames} would be violated`
         );
@@ -1163,6 +1228,7 @@ export class SimpleDB {
     this.indexes.delete(tableName);
     this.schemas.delete(tableName);
     this.constraints.delete(tableName);
+    this.sequences.delete(tableName);
   }
 
   // ===== CONSTRAINT MANAGEMENT METHODS =====
@@ -1178,7 +1244,8 @@ export class SimpleDB {
     }
 
     // Check if constraint with same name already exists
-    const existingConstraints = this.constraints.get(constraint.tableName) || [];
+    const existingConstraints =
+      this.constraints.get(constraint.tableName) || [];
     if (existingConstraints.some((c) => c.name === constraint.name)) {
       throw new Error(
         `Constraint '${constraint.name}' already exists on table ${constraint.tableName}`
@@ -1372,6 +1439,12 @@ export class SimpleDB {
           constraints: constraints.map((c) => this.serializeConstraint(c)),
         })
       ),
+      sequences: Array.from(this.sequences.entries()).map(
+        ([tableName, nextId]) => ({
+          name: tableName,
+          nextId,
+        })
+      ),
     };
 
     // Write to temporary file first for atomic operation
@@ -1421,6 +1494,7 @@ export class SimpleDB {
       this.indexes.clear();
       this.schemas.clear();
       this.constraints.clear();
+      this.sequences.clear();
 
       // Restore schemas first
       if (data.schemas) {
@@ -1468,6 +1542,13 @@ export class SimpleDB {
           if (deserializedConstraints.length > 0) {
             this.constraints.set(name, deserializedConstraints);
           }
+        }
+      }
+
+      // Restore sequences
+      if (data.sequences) {
+        for (const { name, nextId } of data.sequences) {
+          this.sequences.set(name, nextId);
         }
       }
     } catch (error) {
@@ -1550,6 +1631,7 @@ export class SimpleDB {
           columnDef.defaultValue instanceof Date
             ? { __type: 'Date', value: columnDef.defaultValue.toISOString() }
             : columnDef.defaultValue,
+        autoIncrement: columnDef.autoIncrement,
       };
     }
     return serialized;
@@ -1570,6 +1652,7 @@ export class SimpleDB {
           def.defaultValue.__type === 'Date'
             ? new Date(def.defaultValue.value)
             : def.defaultValue,
+        autoIncrement: def.autoIncrement,
       };
     }
     return deserialized;
@@ -1582,19 +1665,22 @@ export class SimpleDB {
       tableName: constraint.tableName,
     };
 
+    let checkConstraint: CheckConstraint;
+    let fkConstraint: ForeignKeyConstraint;
+
     switch (constraint.type) {
       case ConstraintType.UNIQUE:
         serialized.columns = (constraint as UniqueConstraint).columns;
         break;
 
       case ConstraintType.CHECK:
-        const checkConstraint = constraint as CheckConstraint;
+        checkConstraint = constraint as CheckConstraint;
         serialized.checkExpression = checkConstraint.checkExpression;
         // Note: The check function cannot be serialized, must be recreated
         break;
 
       case ConstraintType.FOREIGN_KEY:
-        const fkConstraint = constraint as ForeignKeyConstraint;
+        fkConstraint = constraint as ForeignKeyConstraint;
         serialized.columns = fkConstraint.columns;
         serialized.referencedTable = fkConstraint.referencedTable;
         serialized.referencedColumns = fkConstraint.referencedColumns;
@@ -1728,6 +1814,7 @@ export class SimpleDB {
       this.indexes.clear();
       this.schemas.clear();
       this.constraints.clear();
+      this.sequences.clear();
 
       for (const entry of entries) {
         await this.replayLogEntry(entry);
@@ -1749,6 +1836,10 @@ export class SimpleDB {
           this.indexes.set(entry.tableName, new Map());
           if (schema) {
             this.schemas.set(entry.tableName, schema);
+            // Initialize sequence if autoIncrement is enabled
+            if (schema.id?.autoIncrement) {
+              this.sequences.set(entry.tableName, 1);
+            }
           }
           break;
         }
@@ -1757,6 +1848,7 @@ export class SimpleDB {
           this.data.delete(entry.tableName);
           this.indexes.delete(entry.tableName);
           this.schemas.delete(entry.tableName);
+          this.sequences.delete(entry.tableName);
           break;
 
         case LogEntryType.INSERT: {
@@ -1769,6 +1861,15 @@ export class SimpleDB {
           const row = this.deserializeRow(entry.row);
           const rowIndex = table.length;
           table.push(row);
+
+          // Update sequence if row has an id and autoIncrement is enabled
+          const schema = this.schemas.get(entry.tableName);
+          if (schema?.id?.autoIncrement && typeof row.id === 'number') {
+            const currentSeq = this.sequences.get(entry.tableName) || 1;
+            if (row.id >= currentSeq) {
+              this.sequences.set(entry.tableName, row.id + 1);
+            }
+          }
 
           // Update indexes
           const tableIndexes = this.indexes.get(entry.tableName)!;
@@ -1875,7 +1976,9 @@ export class SimpleDB {
 
         case LogEntryType.DROP_CONSTRAINT: {
           const constraints = this.constraints.get(entry.tableName) || [];
-          const index = constraints.findIndex((c) => c.name === entry.constraintName);
+          const index = constraints.findIndex(
+            (c) => c.name === entry.constraintName
+          );
           if (index !== -1) {
             constraints.splice(index, 1);
             this.constraints.set(entry.tableName, constraints);

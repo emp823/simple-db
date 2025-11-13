@@ -15,10 +15,11 @@ Here's a quick demonstration of what you can do with the SimpleDB CLI:
 ### 1. Create a Table and Insert Data
 
 ```
-create table users {"id": {"type": "number", "required": true}, "name": {"type": "string", "required": true}, "age": {"type": "number", "required": true}, "department": {"type": "string"}}
-insert users {"id": 1, "name": "Alice", "age": 30, "department": "Engineering"}
-insert users {"id": 2, "name": "Bob", "age": 25, "department": "Sales"}
-insert users {"id": 3, "name": "Charlie", "age": 35, "department": "Engineering"}
+create table users {"id": {"type": "number", "required": true, "autoIncrement": true}, "name": {"type": "string", "required": true}, "age": {"type": "number", "required": true}, "department": {"type": "string"}, "email": {"type": "string", "required": true}}
+insert users {"name": "Alice", "age": 30, "department": "Engineering", "email": "alice@example.com"}
+insert users {"name": "Bob", "age": 25, "department": "Sales", "email": "bob@example.com"}
+insert users {"name": "Charlie", "age": 35, "department": "Engineering", "email": "charlie@example.com"}
+insert users {"name": "Dave", "age": 35, "department": "Test", "email": "dave@example.com"}
 select users
 ```
 
@@ -32,30 +33,32 @@ select users index department Engineering
 ### 3. Update and Delete Data
 
 ```
-# Update all rows
-update users {"age": 31}
-
 # Update specific rows with WHERE clause
+update users where {"id": 1} set {"age": 31}
 update users where {"department": "Engineering"} set {"salary": 120000}
-update users where {"id": 1} set {"age": 32, "department": "Management"}
+update users where {"id": 1} set {"department": "Management"}
 
-# Delete all rows
-delete users all
+# Insert a temporary user for deletion demo
+insert users {"name": "Dave", "age": 28, "department": "Marketing", "email": "dave@example.com"}
 
 # Delete specific rows with WHERE clause
-delete users where {"age": 25}
-delete users where {"department": "Sales"}
+delete users where {"id": 4}
+
+# You can also delete all rows (be careful!)
+# delete users all
 ```
 
 ### 4. Work with Schemas
 
 ```
-# Define a schema on an existing table
-define schema products {"id": {"type": "number", "required": true}, "name": {"type": "string", "required": true}, "price": {"type": "number"}}
+# Create a table first, then define schema
+create table products
+insert products {"id": 100, "name": "Widget", "price": 29.99}
+define schema products {"id": {"type": "number", "required": true, "autoIncrement": true}, "name": {"type": "string", "required": true}, "price": {"type": "number"}}
 show schema products
 
 # Create a table with a schema in one step
-create table customers {"id": {"type": "number", "required": true}, "name": {"type": "string", "required": true}, "email": {"type": "string", "required": true}, "balance": {"type": "number", "default": 0}}
+create table customers {"id": {"type": "number", "required": true, "autoIncrement": true}, "name": {"type": "string", "required": true}, "email": {"type": "string", "required": true}, "balance": {"type": "number", "default": 0}}
 
 # Schema validation in action
 insert customers {"id": 1, "name": "Alice", "email": "alice@example.com"}
@@ -72,7 +75,59 @@ insert orders {"id": 1, "customer_id": 1, "notes": null}
 # status defaults to "pending", notes can be null
 ```
 
-### 5. Constraints
+### 5. Auto-Increment Primary Keys
+
+Automatically generate sequential IDs without manual tracking:
+
+```
+# Create a table with auto-increment
+create table tasks {"id": {"type": "number", "autoIncrement": true}, "title": {"type": "string", "required": true}, "status": {"type": "string", "default": "pending"}}
+
+# Insert without providing ID - it's generated automatically
+insert tasks {"title": "Write documentation"}
+# ID: 1
+
+insert tasks {"title": "Review pull requests"}
+# ID: 2
+
+insert tasks {"title": "Fix bugs"}
+# ID: 3
+
+select tasks
+# Shows:
+# id │ title                    │ status
+# ───┼──────────────────────────┼─────────
+# 1  │ Write documentation      │ pending
+# 2  │ Review pull requests     │ pending
+# 3  │ Fix bugs                 │ pending
+
+# You can still manually assign IDs if needed
+insert tasks {"id": 100, "title": "Special task"}
+# ID: 100
+
+# Next auto-generated ID continues from 100
+insert tasks {"title": "Another task"}
+# ID: 101
+
+# Auto-increment state is saved with the database
+save ./tasks.json
+# Sequence state persists across load/save cycles
+
+# After loading, new inserts continue from where they left off
+load ./tasks.json
+insert tasks {"title": "New task after reload"}
+# ID: 102
+```
+
+**Auto-Increment Notes:**
+
+- Only works on the `id` column with `NUMBER` type
+- IDs start from 1 and increment sequentially
+- Manual ID assignment updates the sequence automatically
+- Sequence state is saved/loaded with the database
+- Still enforces primary key uniqueness
+
+### 6. Constraints
 
 Enforce data integrity with UNIQUE, CHECK, and FOREIGN KEY constraints.
 
@@ -83,7 +138,7 @@ Enforce data integrity with UNIQUE, CHECK, and FOREIGN KEY constraints.
 constraint add users unique uk_user_email email
 
 # Try to insert duplicate email - will fail
-insert users {"id": 4, "name": "Dave", "email": "alice@example.com"}
+insert users {"id": 5, "name": "Dave", "age": 40, "department": "Sales", "email": "alice@example.com"}
 # Error: Unique constraint violation
 
 # Composite unique constraint (multiple columns)
@@ -100,11 +155,11 @@ constraint list users
 constraint add users check ck_age_positive "age > 0"
 
 # Try to insert invalid age - will fail
-insert users {"id": 5, "name": "Eve", "age": -5}
+insert users {"id": 6, "name": "Eve", "age": -5, "department": "IT", "email": "eve@example.com"}
 # Error: Check constraint violation
 
 # Check constraints work on updates too
-update users where {"id": 1} set {"age": -1}
+update users where {"id": 2} set {"age": -1}
 # Error: Check constraint violation
 ```
 
@@ -116,33 +171,42 @@ update users where {"id": 1} set {"age": -1}
 # Create related tables
 create table posts {"id": {"type": "number", "required": true}, "title": {"type": "string", "required": true}, "author_id": {"type": "number", "required": true}}
 
-# Add foreign key constraint
+# Add foreign key constraint (users exist from Section 1)
 constraint add posts fk fk_post_author author_id references users id
 
 # Try to insert post with non-existent author - will fail
 insert posts {"id": 1, "title": "Hello World", "author_id": 999}
 # Error: Foreign key constraint violation
 
-# Insert valid post
+# Insert valid posts referencing existing users (Alice=1, Bob=2, Charlie=3)
 insert posts {"id": 1, "title": "Hello World", "author_id": 1}
+insert posts {"id": 2, "title": "Database Design", "author_id": 3}
 # Success!
 ```
 
 #### Foreign Key Actions
 
 ```
-# RESTRICT (default) - prevents deletion if references exist
-constraint add posts fk fk_post_author author_id references users id
+# The foreign key we added above uses RESTRICT (default) - prevents deletion if references exist
+# Try to delete a user with posts - will fail
+delete users where {"id": 1}
+# Error: Foreign key constraint would be violated
+
+# To demonstrate CASCADE, we need to drop and recreate the constraint
+constraint drop posts fk_post_author
 
 # CASCADE - automatically delete related rows
 constraint add posts fk fk_post_author author_id references users id --on-delete cascade
-delete users where {"id": 1}
-# Also deletes all posts by this author
 
-# SET_NULL - set foreign key to null when parent is deleted
-constraint add posts fk fk_post_author author_id references users id --on-delete set-null
+# Now deleting user 1 (Alice) will also delete their posts
 delete users where {"id": 1}
-# Sets author_id to null for all posts by this author
+# Also deletes all posts by this author (post id=1)
+
+# For SET_NULL demonstration on a new table:
+# create table comments {"id": {"type": "number", "required": true}, "text": {"type": "string", "required": true}, "user_id": {"type": "number", "nullable": true}}
+# constraint add comments fk fk_comment_user user_id references users id --on-delete set-null
+# delete users where {"id": 2}
+# Sets user_id to null for all comments by this user
 ```
 
 #### Constraint Management
@@ -158,7 +222,7 @@ constraint drop users uk_user_email
 constraint list users
 ```
 
-### 6. Persistence
+### 7. Persistence
 
 ```
 save ./mydb.json
@@ -167,7 +231,7 @@ enable autosave ./mydb.json 10000
 disable autosave
 ```
 
-### 7. Write-Ahead Logging (WAL)
+### 8. Write-Ahead Logging (WAL)
 
 ```
 enable wal ./transaction.log
@@ -191,23 +255,23 @@ $ npm run cli
 
 Type help for available commands or exit to quit.
 
-simple-db> create table employees {"id": {"type": "number", "required": true}, "name": {"type": "string", "required": true}, "role": {"type": "string", "default": "Employee"}, "salary": {"type": "number"}}
+simple-db> create table employees {"id": {"type": "number", "required": true}, "name": {"type": "string", "required": true}, "role": {"type": "string", "default": "Employee"}, "salary": {"type": "number"}, "email": {"type": "string", "required": true}}
 ✓ Table 'employees' created with schema
 
-simple-db> insert employees {"id": 1, "name": "Alice", "role": "Engineer", "salary": 100000}
+simple-db> insert employees {"id": 1, "name": "Alice", "role": "Engineer", "salary": 100000, "email": "alice@company.com"}
 ✓ Row inserted into 'employees'
 
-simple-db> insert employees {"id": 2, "name": "Bob", "salary": 120000}
+simple-db> insert employees {"id": 2, "name": "Bob", "salary": 120000, "email": "bob@company.com"}
 ✓ Row inserted into 'employees'
 # Note: 'role' defaults to "Employee"
 
 simple-db> select employees
 
 Found 2 row(s):
-  id │ name  │ role     │ salary
-  ───┼───────┼──────────┼────────
-  1  │ Alice │ Engineer │ 100000
-  2  │ Bob   │ Employee │ 120000
+  id │ name  │ role     │ salary  │ email
+  ───┼───────┼──────────┼─────────┼─────────────────────
+  1  │ Alice │ Engineer │ 100000  │ alice@company.com
+  2  │ Bob   │ Employee │ 120000  │ bob@company.com
 
 simple-db> create index employees role
 ✓ Index created on employees.role
@@ -215,9 +279,9 @@ simple-db> create index employees role
 simple-db> select employees index role Engineer
 
 Found 1 row(s):
-  id │ name  │ role     │ salary
-  ───┼───────┼──────────┼────────
-  1  │ Alice │ Engineer │ 100000
+  id │ name  │ role     │ salary  │ email
+  ───┼───────┼──────────┼─────────┼─────────────────────
+  1  │ Alice │ Engineer │ 100000  │ alice@company.com
 
 simple-db> show schema employees
 
@@ -226,6 +290,7 @@ Schema for 'employees':
   name: string (required)
   role: string (default: "Employee")
   salary: number
+  email: string (required)
 
 simple-db> save ./demo-db.json
 ✓ Database saved to './demo-db.json'
@@ -243,7 +308,7 @@ Indexes for table 'employees':
 simple-db> list schemas
 
 Tables with Schemas:
-  employees (4 columns)
+  employees (5 columns)
 
 simple-db> help
 
@@ -311,6 +376,7 @@ Goodbye!
 - **CRUD Operations**: Insert, select, update, delete
 - **Indexing**: Create indexes for O(1) lookups
 - **Schema Validation**: Define and enforce schemas
+- **Auto-Increment**: Automatic ID generation with configurable sequences
 - **Constraints**: UNIQUE, CHECK, and FOREIGN KEY constraints with CASCADE/SET_NULL actions
 - **Persistence**: Save and load database state
 - **Auto-save**: Automatically save at intervals

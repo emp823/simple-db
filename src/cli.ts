@@ -1044,13 +1044,14 @@ ${this.colors.reset}`);
         // Simple form: { "name": "string" }
         schema[key] = { type: this.parseColumnType(value) };
       } else {
-        // Complex form: { "name": { "type": "string", "required": true } }
+        // Complex form: { "name": { "type": "string", "required": true, "autoIncrement": true } }
         const def = value as any;
         schema[key] = {
           type: this.parseColumnType(def.type),
           required: def.required,
           nullable: def.nullable,
           defaultValue: def.defaultValue,
+          autoIncrement: def.autoIncrement,
         };
       }
     }
@@ -1151,7 +1152,7 @@ ${this.colors.reset}`);
 ${this.highlight('Available Commands:')}
 
 ${this.colors.cyan}Table Management:${this.colors.reset}
-  create table <name> [schema]    Create a new table
+  create table <name> [schema]    Create a new table (auto-increment: {"id":{"type":"number","autoIncrement":true}})
   drop table <name>               Drop a table
   list tables                     List all tables
   list schemas                    List tables with schemas
